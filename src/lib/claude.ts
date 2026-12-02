@@ -68,6 +68,29 @@ export function verifyRec(rec: Rec, facts: unknown): { errs: string[]; checked: 
   return { errs, checked };
 }
 
+
+// This model does not accept forced tool_choice, so we offer the tool with "auto",
+// instruct it to call the tool, and fall back to parsing a JSON object from text.
+async function structured(
+  client: Anthropic,
+  args: { model: string; max_tokens: number; system: string; messages: Anthropic.MessageParam[]; tool: Anthropic.Tool },
+): Promise<{ id: string | null; input: Record<string, unknown>; content: Anthropic.ContentBlock[] }> {
+  const res = await client.messages.create({
+    model: args.model,
+    max_tokens: args.max_tokens,
+    system: `${args.system}\n\nYou must respond by calling the ${args.tool.name} tool exactly once.`,
+    messages: args.messages,
+    tools: [args.tool],
+    tool_choice: { type: "auto" },
+  });
+  const b = res.content.find((c) => c.type === "tool_use");
+  if (b && b.type === "tool_use") return { id: b.id, input: b.input as Record<string, unknown>, content: res.content };
+  const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error(`no structured output (stop: ${res.stop_reason})`);
+  return { id: null, input: JSON.parse(m[0]), content: res.content };
+}
+
 const TOOL: Anthropic.Tool = {
   name: "submit_recommendation",
   description: "Submit the sourcing recommendation.",
@@ -84,17 +107,7 @@ const TOOL: Anthropic.Tool = {
 };
 
 async function ask(client: Anthropic, model: string, messages: Anthropic.MessageParam[]) {
-  const res = await client.messages.create({
-    model,
-    max_tokens: 2000,
-    system: SYSTEM,
-    messages,
-    tools: [TOOL],
-    tool_choice: { type: "tool", name: TOOL.name },
-  });
-  const block = res.content.find((c) => c.type === "tool_use");
-  if (!block || block.type !== "tool_use") throw new Error(`no structured output (stop: ${res.stop_reason})`);
-  return { id: block.id, input: block.input as Record<string, unknown>, content: res.content };
+  return structured(client, { model, max_tokens: 2000, system: SYSTEM, messages, tool: TOOL });
 }
 
 function toRec(j: Record<string, unknown>): Rec {
@@ -149,19 +162,10 @@ export async function claudeRecommend(
     notes.push(`Attempt ${attempt} rejected: ${errs.join("; ")}`);
     rejected.push({ attempt, errs, rationale: rec.rationale });
     log(`Claude attempt ${attempt} rejected by verifier: ${errs.join("; ")}`);
+    const feedback = `Failed verification: ${errs.join("; ")}. Resubmit using only numbers copied from FACTS.`;
     messages.push(
       { role: "assistant", content: out.content },
-      {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: out.id,
-            is_error: true,
-            content: `Failed verification: ${errs.join("; ")}. Resubmit using only numbers copied from FACTS.`,
-          },
-        ],
-      },
+      out.id ? { role: "user", content: [{ type: "tool_result", tool_use_id: out.id, is_error: true, content: feedback }] } : { role: "user", content: feedback },
     );
   }
   return { rec: null, notes, claimsChecked, rejected };
@@ -189,36 +193,31 @@ Submit at most 8 findings with the submit_critique tool.`;
 export async function claudeCritique(draft: unknown): Promise<Critique[]> {
   const client = new Anthropic();
   const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-  const res = await client.messages.create({
+  const out = await structured(client, {
     model,
     max_tokens: 1500,
     system: CRITIC,
     messages: [{ role: "user", content: `DRAFT:\n${JSON.stringify(draft)}` }],
-    tools: [
-      {
-        name: "submit_critique",
-        description: "Submit review findings.",
-        input_schema: {
-          type: "object",
-          properties: {
-            findings: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: { mpn: { type: ["string", "null"] }, issue: { type: "string" }, severity: { type: "string", enum: ["high", "medium", "low"] } },
-                required: ["issue", "severity"],
-              },
+    tool: {
+      name: "submit_critique",
+      description: "Submit review findings.",
+      input_schema: {
+        type: "object",
+        properties: {
+          findings: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { mpn: { type: ["string", "null"] }, issue: { type: "string" }, severity: { type: "string", enum: ["high", "medium", "low"] } },
+              required: ["issue", "severity"],
             },
           },
-          required: ["findings"],
         },
+        required: ["findings"],
       },
-    ],
-    tool_choice: { type: "tool", name: "submit_critique" },
+    },
   });
-  const b = res.content.find((c) => c.type === "tool_use");
-  if (!b || b.type !== "tool_use") return [];
-  const f = (b.input as { findings?: Critique[] }).findings || [];
+  const f = (out.input as { findings?: Critique[] }).findings || [];
   return f.slice(0, 8).map((x) => ({ mpn: x.mpn ?? null, issue: String(x.issue), severity: x.severity }));
 }
 
@@ -229,29 +228,27 @@ export type DocExtract = { lifecycle: { value: string; quote: string } | null; f
 export async function claudeExtractDoc(mpn: string, markdown: string): Promise<DocExtract> {
   const client = new Anthropic();
   const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-  const res = await client.messages.create({
+  const out = await structured(client, {
     model,
     max_tokens: 1200,
     system: `You read one manufacturer web page for part ${mpn}. Report only what the page states about THIS part: lifecycle/production status (e.g. Active, NRND, Obsolete, EOL) and up to 4 procurement-relevant facts (packaging, operating temperature, qualification such as AEC-Q100, RoHS, recommended replacement). Each item must include a short verbatim quote copied exactly from the page. If the page does not state something, omit it. Never infer.`,
     messages: [{ role: "user", content: markdown.slice(0, 18000) }],
-    tools: [
-      {
-        name: "submit_doc_facts",
-        description: "Submit facts found on the page.",
-        input_schema: {
-          type: "object",
-          properties: {
-            lifecycle: { type: ["object", "null"], properties: { value: { type: "string" }, quote: { type: "string" } } },
-            facts: { type: "array", items: { type: "object", properties: { fact: { type: "string" }, quote: { type: "string" } }, required: ["fact", "quote"] } },
-          },
-          required: ["facts"],
+    tool: {
+      name: "submit_doc_facts",
+      description: "Submit facts found on the page.",
+      input_schema: {
+        type: "object",
+        properties: {
+          lifecycle: { type: ["object", "null"], properties: { value: { type: "string" }, quote: { type: "string" } } },
+          facts: { type: "array", items: { type: "object", properties: { fact: { type: "string" }, quote: { type: "string" } }, required: ["fact", "quote"] } },
         },
+        required: ["facts"],
       },
-    ],
-    tool_choice: { type: "tool", name: "submit_doc_facts" },
+    },
   });
-  const b = res.content.find((c) => c.type === "tool_use");
-  if (!b || b.type !== "tool_use") return { lifecycle: null, facts: [] };
-  const i = b.input as Partial<DocExtract>;
-  return { lifecycle: i.lifecycle && i.lifecycle.value ? { value: String(i.lifecycle.value), quote: String(i.lifecycle.quote || "") } : null, facts: (i.facts || []).slice(0, 4).map((f) => ({ fact: String(f.fact), quote: String(f.quote) })) };
+  const i = out.input as Partial<DocExtract>;
+  return {
+    lifecycle: i.lifecycle && i.lifecycle.value ? { value: String(i.lifecycle.value), quote: String(i.lifecycle.quote || "") } : null,
+    facts: (i.facts || []).slice(0, 4).map((f) => ({ fact: String(f.fact), quote: String(f.quote) })),
+  };
 }
