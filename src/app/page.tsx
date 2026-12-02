@@ -138,7 +138,6 @@ export default function App() {
   const [lines, setLines] = useState<InLine[]>([]);
   const [manual, setManual] = useState({ mpn: "", qty: "", critical: false });
   const [c, setC] = useState<Cfg>({ budget: "", deadline: "21", country: "IN", currency: "INR", authorizedOnly: true, allowPartial: false, avoidObsolete: true, freight: "0", stockout: "500", usdRate: "", maxAge: "30" });
-  const [demo, setDemo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState(0);
   const [err, setErr] = useState<string | null>(null);
@@ -148,7 +147,6 @@ export default function App() {
     fetch("/api/status").then((r) => r.json()).then(setStatus).catch(() => setStatus(null));
   }, []);
   const live = Boolean(status?.nexar || status?.mouser);
-  const useDemo = demo || !live;
 
   const onFile = async (f: File) => {
     setErr(null);
@@ -184,7 +182,6 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lines,
-          forceSample: useDemo,
           assumptions: { currency: c.currency, budget: c.budget, deadlineDays: c.deadline, deliverTo: c.country, authorizedOnly: c.authorizedOnly, allowPartial: c.allowPartial, avoidObsolete: c.avoidObsolete, freightPerOrder: c.freight, stockoutCostPerDay: c.stockout, maxOfferAgeMinutes: c.maxAge, fxToDisplay: fx },
         }),
       });
@@ -259,7 +256,7 @@ export default function App() {
         <div className="mx-auto max-w-6xl px-6 py-7 lg:px-8">
           {screen === "bom" && <BomScreen lines={lines} setLines={setLines} onFile={onFile} loadSample={loadSample} manual={manual} setManual={setManual} err={err} next={() => setScreen("constraints")} />}
           {screen === "constraints" && <ConstraintsScreen c={c} setC={setC} back={() => setScreen("bom")} next={() => setScreen("run")} />}
-          {screen === "run" && <RunScreen lines={lines.length} c={c} live={live} mouser={Boolean(status?.mouser)} demo={useDemo} setDemo={setDemo} busy={busy} stage={stage} err={err} run={run} res={res} open={() => setScreen("summary")} />}
+          {screen === "run" && <RunScreen lines={lines.length} c={c} live={live} mouser={Boolean(status?.mouser)} busy={busy} stage={stage} err={err} run={run} res={res} open={() => setScreen("summary")} />}
           {res && screen === "summary" && <SummaryScreen res={res} go={setScreen} />}
           {res && screen === "plan" && <PlanScreen res={res} />}
           {res && screen === "strategies" && <StrategiesScreen res={res} />}
@@ -437,7 +434,7 @@ function ConstraintsScreen({ c, setC, back, next }: { c: Cfg; setC: (c: Cfg) => 
   );
 }
 
-function RunScreen(p: { lines: number; c: Cfg; live: boolean; mouser: boolean; demo: boolean; setDemo: (b: boolean) => void; busy: boolean; stage: number; err: string | null; run: () => void; res: RunResult | null; open: () => void }) {
+function RunScreen(p: { lines: number; c: Cfg; live: boolean; mouser: boolean; busy: boolean; stage: number; err: string | null; run: () => void; res: RunResult | null; open: () => void }) {
   const done = p.res && !p.busy;
   return (
     <>
@@ -459,19 +456,8 @@ function RunScreen(p: { lines: number; c: Cfg; live: boolean; mouser: boolean; d
               </div>
             ))}
           </dl>
-          <div className="mt-4 border-t border-slate-100 pt-4">
-            <p className="mb-2 text-xs font-medium text-slate-700">Data source</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button disabled={!p.live} onClick={() => p.setDemo(false)} className={cls("rounded-lg border px-3 py-2 text-left text-xs", !p.demo ? "border-indigo-500 bg-indigo-50 text-indigo-800" : "border-slate-200 text-slate-600", !p.live && "cursor-not-allowed opacity-40")}>
-                <span className="block font-semibold">Live market data</span>Authorised distributors
-              </button>
-              <button onClick={() => p.setDemo(true)} className={cls("rounded-lg border px-3 py-2 text-left text-xs", p.demo ? "border-amber-500 bg-amber-50 text-amber-900" : "border-slate-200 text-slate-600")}>
-                <span className="block font-semibold">Sample data</span>For training and demos
-              </button>
-            </div>
-            {!p.live && <p className="mt-2 text-[11px] text-amber-700">Live market data is unavailable right now.</p>}
-          </div>
-          <button className={cls(btn, "mt-4 w-full py-2.5")} disabled={p.busy || !p.lines} onClick={p.run}>
+          {!p.live && <p className="mt-4 rounded-md bg-amber-50 p-2 text-xs text-amber-800">Live market data is unavailable right now. Please try again shortly.</p>}
+          <button className={cls(btn, "mt-4 w-full py-2.5")} disabled={p.busy || !p.lines || !p.live} onClick={p.run}>
             {p.busy ? "Analysing…" : `Source ${p.lines} line${p.lines === 1 ? "" : "s"}`}
           </button>
           {p.err && <p className="mt-3 rounded-md bg-red-50 p-2 text-xs text-red-700">{p.err}</p>}

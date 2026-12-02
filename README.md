@@ -80,7 +80,7 @@ cp .env.example .env.local   # add keys; any missing source is shown as pending
 npm run dev                  # http://localhost:3000
 ```
 
-Without distributor keys the app runs in a clearly labelled **test mode** with fictional "Sample Distributor A/B/C" data. It never mixes sample data into a live run.
+Subtier runs on live market data only. If no distributor source is configured it reports that live data is unavailable instead of showing placeholder offers. (Synthetic fixtures are used only inside the robustness test suite, and are labelled as such.)
 
 | Variable | Where to get it |
 |---|---|

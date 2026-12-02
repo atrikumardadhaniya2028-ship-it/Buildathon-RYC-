@@ -43,8 +43,9 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
     sources.push({ name: "Octopart via Nexar API", lookup: (m) => nexarLookup(m, { country: a.deliverTo, currency: a.currency, authorizedOnly: a.authorizedOnly }) });
   if (!forceSample && mouserConfigured()) sources.push({ name: "Mouser Search API", lookup: mouserLookup });
   if (!sources.length) {
+    if (!forceSample) throw new Error("Live market data is unavailable: no distributor data source is configured.");
     sources.push({ name: "SAMPLE / SYNTHETIC DATA", lookup: async (m) => sampleLookup(m, a.currency, a.currency === "INR" ? 83 : 1) });
-    log("research", forceSample ? "Sample data selected: offers are illustrative, not live market data." : "Live market data unavailable: using illustrative sample offers.");
+    log("research", "Sample data selected (testing only): offers are illustrative, not live market data.");
   }
 
   const mpns = [...new Set(lines.map((l) => l.mpn.toUpperCase()))];
