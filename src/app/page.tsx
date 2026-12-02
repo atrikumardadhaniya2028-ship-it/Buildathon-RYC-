@@ -243,25 +243,6 @@ export default function App() {
             </div>
           ))}
         </nav>
-        <div className="space-y-1.5 border-t border-slate-100 px-5 py-3 text-[11px]">
-          {(
-            [
-              ["Nexar / Octopart", status?.nexar],
-              ["Mouser", status?.mouser],
-              ["Claude", status?.claude],
-              ["Firecrawl", status?.firecrawl],
-            ] as const
-          ).map(([n, ok]) => (
-            <div key={n} className="flex items-center justify-between">
-              <span className="text-slate-600">{n}</span>
-              <span className={cls("flex items-center gap-1", ok ? "text-emerald-700" : "text-slate-400")}>
-                <span className={cls("h-1.5 w-1.5 rounded-full", ok ? "bg-emerald-500" : "bg-slate-300")} />
-                {ok ? "connected" : "not set"}
-              </span>
-            </div>
-          ))}
-          <p className="pt-1 text-slate-400">roadtoycmu · Subtier</p>
-        </div>
       </aside>
 
       <main className="min-w-0 flex-1">
