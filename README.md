@@ -3,7 +3,7 @@
 `roadtoycmu` · RTY Buildathon #2 · **Track: 02 Research**
 
 **Live link:** https://subtier-six.vercel.app
-**Demo video:** _coming_
+**Demo video:** https://drive.google.com/drive/folders/1POBrhY6HJbOGnQbis_4K5WoTXVvRtfvT?usp=sharing
 
 **One line:** upload a BOM and your procurement constraints; Subtier researches live distributor data, drafts a sourcing plan, independently challenges and corrects it, runs bias and robustness tests, and hands the buyer an evidence-backed recommendation with a full audit trail.
 
