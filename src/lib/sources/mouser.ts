@@ -83,6 +83,8 @@ function toOffer(p: MouserPart, fetchedAt: string): RawOffer {
     url: p.ProductDetailUrl || null,
     fetchedAt,
     sourceUpdatedAt: null,
+    authorized: true,
+    raw: p,
   };
 }
 

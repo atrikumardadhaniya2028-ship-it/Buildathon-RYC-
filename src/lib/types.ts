@@ -32,6 +32,8 @@ export type Offer = {
   url: string | null;
   fetchedAt: string; // ISO timestamp when we retrieved it
   sourceUpdatedAt: string | null; // when the source says the offer was updated
+  authorized: boolean | null;
+  raw?: unknown; // original source fields, kept for audit
 };
 
 export type Assumptions = {
@@ -40,7 +42,15 @@ export type Assumptions = {
   currency: string; // display currency
   fxToDisplay: Record<string, number>; // multiply source currency by this to get display currency
   maxOfferAgeMinutes: number;
+  budget: number | null; // total budget in display currency
+  deadlineDays: number | null; // parts needed within this many days
+  deliverTo: string; // delivery country (not verifiable via these APIs)
+  avoidObsolete: boolean;
+  authorizedOnly: boolean;
+  allowPartial: boolean;
 };
+
+export type EvalCase = { name: string; expected: string; observed: string; passed: boolean };
 
 export type Evaluation = {
   offerId: string;
@@ -73,6 +83,9 @@ export type Strategy = {
   linesCovered: number;
   linesUnresolved: number;
   maxLeadDaysForShortLines: number | null;
+  linesShort: number;
+  linesMissingData: number;
+  constraintViolations: string[];
   concentration: { distributor: string; share: number }[];
 };
 
@@ -81,7 +94,31 @@ export type CheckResult = {
   check: string;
   status: "pass" | "fixed" | "flag";
   detail: string;
+  claims: number; // individual facts this check re-verified
+  failures: number; // facts that failed
+  pass: number; // which validation pass ran it
 };
+
+export type SourceReport = { name: string; status: string; mpnsQueried: number; offers: number; cachedLookups: number; fetchedAt: string | null };
+
+export type Revision = { kind: "offer-removed" | "pick-changed" | "strategy-changed" | "claim-rejected"; detail: string; reason: string };
+
+export type Metrics = {
+  sources: SourceReport[];
+  offersRetrieved: number;
+  offersUsable: number;
+  claimsChecked: number;
+  validationFailures: number;
+  revisions: number;
+  validationPasses: number;
+  biasExecuted: number;
+  evalExecuted: number;
+  evalPassed: number;
+  biasPassed: number;
+  uncertainties: number;
+};
+
+export type DraftRec = { strategy: StrategyKey; total: number; picks: { mpn: string; distributor: string | null; matchedMpn: string | null; cost: number | null }[]; basis: string };
 
 export type AuditEntry = {
   t: string;
@@ -114,7 +151,13 @@ export type RunResult = {
     verifierNotes: string[];
   };
   checks: CheckResult[];
+  initial: DraftRec;
+  revisions: Revision[];
+  metrics: Metrics;
   bias: BiasCase[];
+  evalSuite: EvalCase[];
+  critique: { ran: boolean; note: string; findings: { mpn: string | null; issue: string; severity: string }[] };
+  constraints: { name: string; status: "met" | "not met" | "unknown"; detail: string }[];
   audit: AuditEntry[];
   assumptions: Assumptions;
 };

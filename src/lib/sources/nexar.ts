@@ -31,13 +31,13 @@ async function getToken() {
 }
 
 const QUERY = `
-query Match($queries: [SupPartMatchQuery!]!) {
-  supMultiMatch(queries: $queries, options: { requireAuthorizedSellers: true }) {
+query Match($queries: [SupPartMatchQuery!]!, $country: String!, $currency: String!, $auth: Boolean!) {
+  supMultiMatch(queries: $queries, country: $country, currency: $currency) {
     reference
     parts {
       mpn
       manufacturer { name }
-      sellers(authorizedOnly: true) {
+      sellers(authorizedOnly: $auth) {
         company { name }
         offers {
           sku
@@ -47,7 +47,7 @@ query Match($queries: [SupPartMatchQuery!]!) {
           factoryLeadDays
           clickUrl
           updated
-          prices { quantity price currency }
+          prices { quantity price currency convertedPrice convertedCurrency }
         }
       }
     }
@@ -62,17 +62,19 @@ type NexarOffer = {
   factoryLeadDays: number | null;
   clickUrl: string | null;
   updated: string | null;
-  prices: { quantity: number; price: number; currency: string }[];
+  prices: { quantity: number; price: number; currency: string; convertedPrice: number | null; convertedCurrency: string | null }[];
 };
 
-export async function nexarLookup(mpns: string[]): Promise<Record<string, RawOffer[]>> {
+export type NexarOpts = { country: string; currency: string; authorizedOnly: boolean };
+
+export async function nexarLookup(mpns: string[], opts: NexarOpts): Promise<Record<string, RawOffer[]>> {
   const t = await getToken();
   const res = await fetch("https://api.nexar.com/graphql", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
     body: JSON.stringify({
       query: QUERY,
-      variables: { queries: mpns.map((m) => ({ mpn: m, limit: 1, reference: m.toUpperCase() })) },
+      variables: { queries: mpns.map((m) => ({ mpn: m, limit: 1, reference: m.toUpperCase() })), country: opts.country, currency: opts.currency, auth: opts.authorizedOnly },
     }),
     cache: "no-store",
   });
@@ -90,15 +92,16 @@ export async function nexarLookup(mpns: string[]): Promise<Record<string, RawOff
         // Group by currency: one offer per seller+sku+currency.
         for (const o of offers) {
           const byCur: Record<string, PriceBreak[]> = {};
-          for (const p of o.prices || []) {
-            (byCur[p.currency] ||= []).push({ qty: p.quantity, unitPrice: p.price });
-          }
+          // Prefer Nexar's own conversion into the requested currency (source-attributed), else native.
+          const conv = (o.prices || []).filter((p) => p.convertedPrice != null && p.convertedCurrency === opts.currency);
+          if (conv.length) for (const p of conv) (byCur[opts.currency] ||= []).push({ qty: p.quantity, unitPrice: p.convertedPrice as number });
+          else for (const p of o.prices || []) (byCur[p.currency] ||= []).push({ qty: p.quantity, unitPrice: p.price });
           const currencies = Object.keys(byCur);
           const list = currencies.length ? currencies : [null];
           for (const cur of list) {
             (out[ref] ||= []).push({
               distributor: s.company?.name || "Unknown seller",
-              source: "Octopart via Nexar API",
+              source: conv.length && cur === opts.currency && (o.prices || []).some((p) => p.currency !== opts.currency) ? `Octopart via Nexar API (price converted to ${opts.currency} by Nexar)` : "Octopart via Nexar API",
               mode: "live",
               sku: o.sku,
               matchedMpn: part.mpn || "",
@@ -113,6 +116,8 @@ export async function nexarLookup(mpns: string[]): Promise<Record<string, RawOff
               url: o.clickUrl,
               fetchedAt,
               sourceUpdatedAt: o.updated,
+              authorized: opts.authorizedOnly ? true : null,
+              raw: { seller: s.company?.name, sku: o.sku, inventoryLevel: o.inventoryLevel, moq: o.moq, orderMultiple: o.orderMultiple, factoryLeadDays: o.factoryLeadDays, updated: o.updated, prices: o.prices, clickUrl: o.clickUrl },
             });
           }
         }

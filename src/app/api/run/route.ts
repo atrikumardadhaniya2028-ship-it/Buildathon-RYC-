@@ -24,15 +24,25 @@ export async function POST(req: Request) {
         };
       })
       .filter((l) => l.mpn && Number.isFinite(l.qty) && l.qty > 0);
+    // Merge duplicate MPNs
+
     if (!lines.length) return NextResponse.json({ error: "No valid BOM lines (need MPN and a positive quantity)." }, { status: 400 });
     if (lines.length > MAX_LINES) return NextResponse.json({ error: `Max ${MAX_LINES} lines per run in this demo (API quota).` }, { status: 400 });
     const a = body.assumptions || {};
+    const cur = String(a.currency || "INR").toUpperCase();
+    const num = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
     const assumptions: Assumptions = {
-      currency: String(a.currency || "USD").toUpperCase(),
-      freightPerOrder: Math.max(0, Number(a.freightPerOrder ?? 20)),
-      stockoutCostPerDay: Math.max(0, Number(a.stockoutCostPerDay ?? 5)),
-      fxToDisplay: { ...(a.fxToDisplay || {}), [String(a.currency || "USD").toUpperCase()]: 1 },
-      maxOfferAgeMinutes: Math.max(1, Number(a.maxOfferAgeMinutes ?? 30)),
+      currency: cur,
+      freightPerOrder: Math.max(0, num(a.freightPerOrder) ?? 0),
+      stockoutCostPerDay: Math.max(0, num(a.stockoutCostPerDay) ?? 0),
+      fxToDisplay: { ...(a.fxToDisplay || {}), [cur]: 1 },
+      maxOfferAgeMinutes: Math.max(1, num(a.maxOfferAgeMinutes) ?? 30),
+      budget: num(a.budget),
+      deadlineDays: num(a.deadlineDays),
+      deliverTo: String(a.deliverTo || "IN").toUpperCase().slice(0, 2),
+      avoidObsolete: a.avoidObsolete !== false,
+      authorizedOnly: a.authorizedOnly !== false,
+      allowPartial: Boolean(a.allowPartial),
     };
     const result = await runPipeline(lines, assumptions, Boolean(body.forceSample));
     return NextResponse.json(result);

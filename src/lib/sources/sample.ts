@@ -10,9 +10,9 @@ function hash(s: string) {
   return h >>> 0;
 }
 
-const SELLERS = ["Sample Distributor A", "Sample Distributor B", "Sample Distributor C"];
+const SELLERS = ["Synthetic Distributor A", "Synthetic Distributor B", "Synthetic Distributor C"];
 
-export function sampleLookup(mpns: string[]): Record<string, RawOffer[]> {
+export function sampleLookup(mpns: string[], currency = "USD", usdRate = 1): Record<string, RawOffer[]> {
   const fetchedAt = new Date().toISOString();
   const out: Record<string, RawOffer[]> = {};
   for (const mpn of mpns) {
@@ -27,7 +27,7 @@ export function sampleLookup(mpns: string[]): Record<string, RawOffer[]> {
       const moq = [1, 1, 10, 100][(hh >>> 5) % 4];
       offers.push({
         distributor: seller,
-        source: "SAMPLE DATA (test mode, not live)",
+        source: "SAMPLE / SYNTHETIC DATA",
         mode: "sample",
         sku: `S${i}-${mpn.toUpperCase()}`,
         matchedMpn: mpn.toUpperCase(),
@@ -36,16 +36,17 @@ export function sampleLookup(mpns: string[]): Record<string, RawOffer[]> {
         factoryLeadDays: [14, 28, 56, 84, null][(hh >>> 9) % 5],
         moq,
         multiple: moq,
-        currency: "USD",
+        currency,
         priceBreaks: [
-          { qty: 1, unitPrice: +(base * factor).toFixed(4) },
-          { qty: 100, unitPrice: +(base * factor * 0.8).toFixed(4) },
-          { qty: 1000, unitPrice: +(base * factor * 0.65).toFixed(4) },
+          { qty: 1, unitPrice: +(base * factor * usdRate).toFixed(4) },
+          { qty: 100, unitPrice: +(base * factor * 0.8 * usdRate).toFixed(4) },
+          { qty: 1000, unitPrice: +(base * factor * 0.65 * usdRate).toFixed(4) },
         ],
-        lifecycle: hh % 11 === 0 ? "NRND" : null,
+        lifecycle: hh % 13 === 0 ? "Obsolete" : hh % 11 === 0 ? "NRND" : null,
         url: null,
         fetchedAt,
         sourceUpdatedAt: null,
+        authorized: true,
       });
     });
     out[mpn.toUpperCase()] = offers;

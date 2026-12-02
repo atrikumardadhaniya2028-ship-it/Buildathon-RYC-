@@ -1,445 +1,653 @@
 "use client";
 
 import Papa from "papaparse";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { Offer, RunResult, Strategy } from "@/lib/types";
 
 type InLine = { mpn: string; manufacturer?: string; description?: string; qty: number; critical: boolean };
+type Screen = "bom" | "constraints" | "run" | "summary" | "plan" | "strategies" | "evidence" | "verification" | "bias" | "audit";
 
-const pick = (row: Record<string, string>, keys: string[]) => {
+const pick = (row: Record<string, unknown>, keys: string[]) => {
   for (const k of Object.keys(row)) {
     const n = k.toLowerCase().replace(/[^a-z]/g, "");
-    if (keys.includes(n)) return row[k];
+    if (keys.includes(n)) return row[k] == null ? undefined : String(row[k]);
   }
   return undefined;
 };
-
-function parseRows(rows: Record<string, string>[]): InLine[] {
+function parseRows(rows: Record<string, unknown>[]): InLine[] {
   return rows
     .map((r) => ({
       mpn: (pick(r, ["mpn", "partnumber", "manufacturerpartnumber", "mfrpartnumber", "mfrpn", "pn", "part"]) || "").trim(),
       manufacturer: pick(r, ["manufacturer", "mfr", "mfg", "brand"]),
-      description: pick(r, ["description", "desc", "value"]),
+      description: pick(r, ["description", "desc", "value", "specs", "specifications"]),
       qty: Number(String(pick(r, ["qty", "quantity", "requiredqty", "count"]) || "").replace(/,/g, "")),
       critical: /^(y|yes|true|1|critical)$/i.test(String(pick(r, ["critical", "priority"]) || "").trim()),
     }))
     .filter((l) => l.mpn && l.qty > 0);
 }
+const sym = (cur: string) => (cur === "INR" ? "₹" : cur === "USD" ? "$" : cur === "EUR" ? "€" : cur + " ");
+const fmt = (n: number | null | undefined, cur: string, d = 2) =>
+  n === null || n === undefined ? "unknown" : `${sym(cur)}${n.toLocaleString(cur === "INR" ? "en-IN" : "en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+const num = (n: number | null | undefined, suffix = "") => (n === null || n === undefined ? <span className="text-amber-700">unknown</span> : `${n.toLocaleString()}${suffix}`);
+const time = (iso: string) => new Date(iso).toLocaleTimeString();
+const cls = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+const sLabel = (k: string) => k[0].toUpperCase() + k.slice(1);
 
-const money = (n: number | null | undefined, cur: string) =>
-  n === null || n === undefined ? "unknown" : `${cur} ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const val = (n: number | null | undefined, suffix = "") => (n === null || n === undefined ? <span className="text-amber-700">unknown</span> : `${n.toLocaleString()}${suffix}`);
-const ago = (iso: string) => `at ${new Date(iso).toLocaleTimeString()}`;
-
-function Card({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
+function Panel({ title, sub, right, children, className }: { title?: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">{title}</h2>
-        {right}
-      </div>
-      {children}
+    <section className={cls("rounded-xl border border-slate-200 bg-white", className)}>
+      {title && (
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
+          <div>
+            <h3 className="text-[13px] font-semibold text-slate-900">{title}</h3>
+            {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
+          </div>
+          {right}
+        </header>
+      )}
+      <div className="p-5">{children}</div>
     </section>
   );
 }
-
-function Pill({ ok, label, text }: { ok: boolean | null; label: string; text: string }) {
-  const c = ok === null ? "bg-slate-100 text-slate-600" : ok ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-amber-50 text-amber-800 ring-amber-200";
+function Stat({ label, value, note, tone }: { label: string; value: React.ReactNode; note?: string; tone?: "bad" | "good" | "warn" }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ring-1 ${c}`}>
-      <span className="font-semibold">{label}</span> {text}
-    </span>
+    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</p>
+      <p className={cls("mt-1 text-xl font-semibold tabular-nums", tone === "bad" ? "text-red-600" : tone === "good" ? "text-emerald-700" : tone === "warn" ? "text-amber-700" : "text-slate-900")}>{value}</p>
+      {note && <p className="mt-0.5 truncate text-[11px] text-slate-500">{note}</p>}
+    </div>
+  );
+}
+type Tone = "green" | "amber" | "red" | "blue" | "slate" | "violet";
+function Badge({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+  const t = {
+    green: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+    amber: "bg-amber-50 text-amber-800 ring-amber-200",
+    red: "bg-red-50 text-red-700 ring-red-200",
+    blue: "bg-sky-50 text-sky-700 ring-sky-200",
+    slate: "bg-slate-100 text-slate-700 ring-slate-200",
+    violet: "bg-violet-50 text-violet-700 ring-violet-200",
+  }[tone];
+  return <span className={cls("inline-flex items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset", t)}>{children}</span>;
+}
+function Th({ children, right }: { children: React.ReactNode; right?: boolean }) {
+  return <th className={cls("whitespace-nowrap border-b border-slate-200 bg-white px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-slate-500", right ? "text-right" : "text-left")}>{children}</th>;
+}
+function Td({ children, right, className, colSpan }: { children: React.ReactNode; right?: boolean; className?: string; colSpan?: number }) {
+  return (
+    <td colSpan={colSpan} className={cls("border-b border-slate-100 px-3 py-2.5 align-top", right && "text-right tabular-nums", className)}>
+      {children}
+    </td>
+  );
+}
+const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50";
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-xs font-medium text-slate-700">{label}</span>
+      {children}
+      {hint && <span className="block text-[11px] text-slate-500">{hint}</span>}
+    </label>
+  );
+}
+function Toggle({ on, set, label, hint }: { on: boolean; set: (b: boolean) => void; label: string; hint?: string }) {
+  return (
+    <button type="button" onClick={() => set(!on)} className="flex w-full items-start gap-3 rounded-lg border border-slate-200 px-3 py-2.5 text-left hover:bg-slate-50">
+      <span className={cls("mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition", on ? "bg-indigo-600" : "bg-slate-300")}>
+        <span className={cls("h-4 w-4 rounded-full bg-white shadow transition", on && "translate-x-4")} />
+      </span>
+      <span>
+        <span className="block text-sm font-medium text-slate-800">{label}</span>
+        {hint && <span className="block text-[11px] text-slate-500">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+const btn = "rounded-lg bg-[#0b1f44] px-4 py-2 text-sm font-medium text-white hover:bg-[#14306a] disabled:cursor-not-allowed disabled:opacity-40";
+const btn2 = "rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40";
+
+function PageHead({ step, title, sub, right }: { step?: string; title: string; sub?: string; right?: React.ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        {step && <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">{step}</p>}
+        <h1 className="mt-1 text-[22px] font-semibold tracking-tight text-[#0b1f44]">{title}</h1>
+        {sub && <p className="mt-1 max-w-2xl text-sm text-slate-600">{sub}</p>}
+      </div>
+      {right}
+    </div>
   );
 }
 
-export default function Home() {
+const STAGES = [
+  ["Research", "Query distributor data for every MPN"],
+  ["Analyse", "MOQ, multiples, price breaks, currency, stock"],
+  ["Simulate", "Cheapest, fastest and balanced plans"],
+  ["Critique", "Independent Claude review of the draft"],
+  ["Validate ⟲ Revise", "Deterministic checks, up to 2 corrections"],
+  ["Bias & robustness", "Identity invariance + synthetic test cases"],
+  ["Recommend", "Claude explains; every number is verified"],
+];
+
+type Cfg = { budget: string; deadline: string; country: string; currency: string; authorizedOnly: boolean; allowPartial: boolean; avoidObsolete: boolean; freight: string; stockout: string; usdRate: string; maxAge: string };
+
+export default function App() {
   const [status, setStatus] = useState<{ mouser: boolean; nexar: boolean; claude: boolean } | null>(null);
+  const [screen, setScreen] = useState<Screen>("bom");
   const [lines, setLines] = useState<InLine[]>([]);
-  const [paste, setPaste] = useState("");
-  const [currency, setCurrency] = useState("USD");
-  const [fx, setFx] = useState<Record<string, string>>({ USD: "1", INR: "", EUR: "" });
-  const [freight, setFreight] = useState("20");
-  const [stockout, setStockout] = useState("5");
-  const [maxAge, setMaxAge] = useState("30");
-  const [forceSample, setForceSample] = useState(false);
+  const [manual, setManual] = useState({ mpn: "", qty: "", critical: false });
+  const [c, setC] = useState<Cfg>({ budget: "", deadline: "21", country: "IN", currency: "INR", authorizedOnly: true, allowPartial: false, avoidObsolete: true, freight: "0", stockout: "500", usdRate: "", maxAge: "30" });
+  const [demo, setDemo] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<RunResult | null>(null);
-  const [tab, setTab] = useState<"plan" | "offers" | "checks" | "bias" | "audit">("plan");
-  const [approved, setApproved] = useState(false);
 
   useEffect(() => {
     fetch("/api/status").then((r) => r.json()).then(setStatus).catch(() => setStatus(null));
   }, []);
+  const live = Boolean(status?.nexar || status?.mouser);
+  const useDemo = demo || !live;
 
-  const anyLive = status && (status.mouser || status.nexar);
-
-  const onFile = (f: File) => {
-    Papa.parse<Record<string, string>>(f, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (r) => {
-        const ls = parseRows(r.data);
-        if (!ls.length) setErr("Couldn't find MPN and quantity columns. Expected headers like 'MPN' and 'Qty'.");
-        else {
-          setErr(null);
-          setLines(ls);
-        }
-      },
-    });
+  const onFile = async (f: File) => {
+    setErr(null);
+    try {
+      let rows: Record<string, unknown>[] = [];
+      if (/\.(xlsx|xls)$/i.test(f.name)) {
+        const XLSX = await import("xlsx");
+        const wb = XLSX.read(await f.arrayBuffer());
+        rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      } else rows = Papa.parse<Record<string, string>>(await f.text(), { header: true, skipEmptyLines: true }).data;
+      const ls = parseRows(rows);
+      if (!ls.length) setErr("No MPN and quantity columns found. Use headers like 'MPN' and 'Qty'.");
+      else setLines(ls);
+    } catch (e) {
+      setErr(`Could not read file: ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
-
   const loadSample = async () => {
     const t = await (await fetch("/sample-bom.csv")).text();
-    const r = Papa.parse<Record<string, string>>(t, { header: true, skipEmptyLines: true });
-    setLines(parseRows(r.data));
-  };
-
-  const addPasted = () => {
-    const ls = paste
-      .split(/\n/)
-      .map((l) => l.split(/[,\t;]/).map((x) => x.trim()))
-      .filter((p) => p[0])
-      .map((p) => ({ mpn: p[0], qty: Number(p[1] || 1), critical: /crit|yes/i.test(p[2] || "") }))
-      .filter((l) => l.qty > 0);
-    setLines((x) => [...x, ...ls]);
-    setPaste("");
+    setLines(parseRows(Papa.parse<Record<string, string>>(t, { header: true, skipEmptyLines: true }).data));
   };
 
   const run = async () => {
     setBusy(true);
     setErr(null);
-    setApproved(false);
+    setStage(0);
+    const timer = setInterval(() => setStage((s) => Math.min(s + 1, STAGES.length - 1)), 1500);
     try {
-      const fxNum: Record<string, number> = {};
-      for (const [k, v] of Object.entries(fx)) if (Number(v) > 0) fxNum[k] = Number(v);
+      const fx: Record<string, number> = {};
+      if (Number(c.usdRate) > 0 && c.currency !== "USD") fx.USD = Number(c.usdRate);
       const r = await fetch("/api/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lines,
-          forceSample,
-          assumptions: { currency, fxToDisplay: fxNum, freightPerOrder: Number(freight), stockoutCostPerDay: Number(stockout), maxOfferAgeMinutes: Number(maxAge) },
+          forceSample: useDemo,
+          assumptions: { currency: c.currency, budget: c.budget, deadlineDays: c.deadline, deliverTo: c.country, authorizedOnly: c.authorizedOnly, allowPartial: c.allowPartial, avoidObsolete: c.avoidObsolete, freightPerOrder: c.freight, stockoutCostPerDay: c.stockout, maxOfferAgeMinutes: c.maxAge, fxToDisplay: fx },
         }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       setRes(j);
-      setTab("plan");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
+      clearInterval(timer);
       setBusy(false);
     }
   };
 
-  const sample = res?.offers.some((o) => o.mode === "sample");
+  const nav: { id: Screen; label: string; group: string; disabled?: boolean; count?: string }[] = [
+    { id: "bom", label: "Bill of materials", group: "Setup", count: lines.length ? String(lines.length) : undefined },
+    { id: "constraints", label: "Constraints", group: "Setup" },
+    { id: "run", label: "Run harness", group: "Setup" },
+    { id: "summary", label: "Executive summary", group: "Decision", disabled: !res },
+    { id: "plan", label: "Sourcing plan", group: "Decision", disabled: !res },
+    { id: "strategies", label: "Strategy comparison", group: "Decision", disabled: !res },
+    { id: "evidence", label: "Sources & offers", group: "Evidence", disabled: !res, count: res ? String(res.metrics.offersRetrieved) : undefined },
+    { id: "verification", label: "Verification", group: "Evaluation", disabled: !res, count: res ? String(res.metrics.validationFailures) : undefined },
+    { id: "bias", label: "Bias & robustness", group: "Evaluation", disabled: !res, count: res ? `${res.metrics.biasPassed + res.metrics.evalPassed}/${res.metrics.biasExecuted + res.metrics.evalExecuted}` : undefined },
+    { id: "audit", label: "Audit trail", group: "Evaluation", disabled: !res, count: res ? String(res.audit.length) : undefined },
+  ];
+  const isSample = res?.offers.some((o) => o.mode === "sample") || (res && res.metrics.sources.some((s) => s.name.startsWith("SAMPLE")));
 
   return (
-    <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600">Offzy · RTY Buildathon · Research track</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight">BOM Sourcing Research Agent</h1>
-          <p className="mt-1 max-w-2xl text-sm text-slate-600">
-            Upload a BOM. The agent pulls live distributor offers, simulates three sourcing strategies, checks its own math, tests itself for bias, and recommends a plan. It never places an order.
-          </p>
+    <div className="flex min-h-screen bg-[#f7f8fa] text-slate-900">
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-slate-200 bg-white md:flex">
+        <div className="flex items-center gap-2.5 border-b border-slate-100 px-5 py-4">
+          <div className="grid h-7 w-7 place-items-center rounded-md bg-[#0b1f44] text-[13px] font-bold text-white">S</div>
+          <div>
+            <p className="text-sm font-semibold leading-tight">Subtier</p>
+            <p className="text-[11px] leading-tight text-slate-500">Procurement research harness</p>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Pill ok={status ? status.mouser : null} label="Mouser" text={status?.mouser ? "live" : "pending key"} />
-          <Pill ok={status ? status.nexar : null} label="Nexar/Octopart" text={status?.nexar ? "live" : "pending key"} />
-          <Pill ok={status ? status.claude : null} label="Claude" text={status?.claude ? "live" : "rule fallback"} />
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+          {["Setup", "Decision", "Evidence", "Evaluation"].map((g) => (
+            <div key={g}>
+              <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{g}</p>
+              {nav
+                .filter((n) => n.group === g)
+                .map((n) => (
+                  <button
+                    key={n.id}
+                    disabled={n.disabled}
+                    onClick={() => setScreen(n.id)}
+                    className={cls("flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[13px]", screen === n.id ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-700 hover:bg-slate-50", n.disabled && "cursor-not-allowed opacity-40 hover:bg-transparent")}
+                  >
+                    {n.label}
+                    {n.count && <span className="rounded bg-slate-100 px-1.5 text-[10px] font-medium text-slate-600">{n.count}</span>}
+                  </button>
+                ))}
+            </div>
+          ))}
+        </nav>
+        <div className="space-y-1.5 border-t border-slate-100 px-5 py-3 text-[11px]">
+          {(
+            [
+              ["Nexar / Octopart", status?.nexar],
+              ["Mouser", status?.mouser],
+              ["Claude", status?.claude],
+            ] as const
+          ).map(([n, ok]) => (
+            <div key={n} className="flex items-center justify-between">
+              <span className="text-slate-600">{n}</span>
+              <span className={cls("flex items-center gap-1", ok ? "text-emerald-700" : "text-slate-400")}>
+                <span className={cls("h-1.5 w-1.5 rounded-full", ok ? "bg-emerald-500" : "bg-slate-300")} />
+                {ok ? "connected" : "not set"}
+              </span>
+            </div>
+          ))}
+          <p className="pt-1 text-slate-400">roadtoycmu · Team Offzy</p>
         </div>
-      </header>
+      </aside>
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        <Card
-          title={`1 · Bill of materials (${lines.length} lines)`}
-          right={
-            <button onClick={loadSample} className="text-xs font-medium text-indigo-600 hover:underline">
-              Load example BOM
+      <main className="min-w-0 flex-1">
+        <div className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 md:hidden">
+          {nav.map((n) => (
+            <button key={n.id} disabled={n.disabled} onClick={() => setScreen(n.id)} className={cls("whitespace-nowrap rounded px-2 py-1 text-xs", screen === n.id ? "bg-indigo-50 text-indigo-700" : "text-slate-600", n.disabled && "opacity-40")}>
+              {n.label}
             </button>
-          }
-        >
-          <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center text-sm text-slate-600 hover:border-indigo-400">
-            <span className="font-medium text-slate-800">Upload BOM CSV</span>
-            <span className="text-xs">Columns: MPN, Qty, optional Manufacturer, Description, Critical</span>
-            <input type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+          ))}
+        </div>
+        {isSample && !["bom", "constraints"].includes(screen) && (
+          <div className="border-b border-amber-200 bg-amber-50 px-8 py-2 text-xs font-medium text-amber-900">DEMO RUN · SAMPLE / SYNTHETIC DATA. Distributors, prices and stock are fictional. Not for purchasing.</div>
+        )}
+        <div className="mx-auto max-w-6xl px-6 py-7 lg:px-8">
+          {screen === "bom" && <BomScreen lines={lines} setLines={setLines} onFile={onFile} loadSample={loadSample} manual={manual} setManual={setManual} err={err} next={() => setScreen("constraints")} />}
+          {screen === "constraints" && <ConstraintsScreen c={c} setC={setC} back={() => setScreen("bom")} next={() => setScreen("run")} />}
+          {screen === "run" && <RunScreen lines={lines.length} c={c} live={live} mouser={Boolean(status?.mouser)} demo={useDemo} setDemo={setDemo} busy={busy} stage={stage} err={err} run={run} res={res} open={() => setScreen("summary")} />}
+          {res && screen === "summary" && <SummaryScreen res={res} go={setScreen} />}
+          {res && screen === "plan" && <PlanScreen res={res} />}
+          {res && screen === "strategies" && <StrategiesScreen res={res} />}
+          {res && screen === "evidence" && <EvidenceScreen res={res} />}
+          {res && screen === "verification" && <VerificationScreen res={res} />}
+          {res && screen === "bias" && <BiasScreen res={res} />}
+          {res && screen === "audit" && <AuditScreen res={res} />}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function BomScreen(p: {
+  lines: InLine[];
+  setLines: React.Dispatch<React.SetStateAction<InLine[]>>;
+  onFile: (f: File) => void;
+  loadSample: () => void;
+  manual: { mpn: string; qty: string; critical: boolean };
+  setManual: (m: { mpn: string; qty: string; critical: boolean }) => void;
+  err: string | null;
+  next: () => void;
+}) {
+  const { lines, setLines } = p;
+  const upd = (i: number, patch: Partial<InLine>) => setLines((x) => x.map((y, j) => (j === i ? { ...y, ...patch } : y)));
+  return (
+    <>
+      <PageHead step="Step 1 of 3" title="Bill of materials" sub="Upload a CSV or Excel BOM, or add parts by hand. Only manufacturer part number and quantity are required. Review and edit every line before research starts." right={<button className={btn} disabled={!lines.length} onClick={p.next}>Continue to constraints →</button>} />
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Panel title="Import" sub="CSV, XLSX or XLS">
+          <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center hover:border-indigo-400 hover:bg-indigo-50/40">
+            <span className="text-sm font-medium text-slate-800">Choose a BOM file</span>
+            <span className="mt-1 text-xs text-slate-500">Columns: MPN, Qty · optional Manufacturer, Description, Critical</span>
+            <input type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={(e) => e.target.files?.[0] && p.onFile(e.target.files[0])} />
           </label>
-          <div className="mt-3 flex gap-2">
-            <textarea
-              value={paste}
-              onChange={(e) => setPaste(e.target.value)}
-              placeholder={"Or type: MPN, qty, critical\nSTM32F103C8T6, 50, critical"}
-              className="h-16 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs"
-            />
-            <button onClick={addPasted} className="self-end rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white">
-              Add
+          <button onClick={p.loadSample} className={cls(btn2, "mt-3 w-full")}>
+            Load sample BOM (8 parts)
+          </button>
+          <div className="mt-5 border-t border-slate-100 pt-4">
+            <p className="mb-2 text-xs font-medium text-slate-700">Add a part manually</p>
+            <div className="flex gap-2">
+              <input placeholder="MPN" value={p.manual.mpn} onChange={(e) => p.setManual({ ...p.manual, mpn: e.target.value })} className={cls(inputCls, "font-mono")} />
+              <input placeholder="Qty" value={p.manual.qty} onChange={(e) => p.setManual({ ...p.manual, qty: e.target.value })} className={cls(inputCls, "w-24")} />
+            </div>
+            <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+              <input type="checkbox" checked={p.manual.critical} onChange={(e) => p.setManual({ ...p.manual, critical: e.target.checked })} /> Critical part
+            </label>
+            <button
+              className={cls(btn2, "mt-2 w-full")}
+              onClick={() => {
+                if (!p.manual.mpn.trim() || !(Number(p.manual.qty) > 0)) return;
+                setLines((x) => [...x, { mpn: p.manual.mpn.trim(), qty: Number(p.manual.qty), critical: p.manual.critical }]);
+                p.setManual({ mpn: "", qty: "", critical: false });
+              }}
+            >
+              Add line
             </button>
           </div>
-          {lines.length > 0 && (
-            <div className="mt-3 max-h-64 overflow-auto rounded-lg border border-slate-200">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-slate-50 text-left text-slate-500">
+          {p.err && <p className="mt-3 rounded-md bg-red-50 p-2 text-xs text-red-700">{p.err}</p>}
+        </Panel>
+        <Panel title={`Parsed BOM · ${lines.length} line${lines.length === 1 ? "" : "s"}`} sub="Edit any cell. Critical lines carry the full stockout cost in the balanced strategy." className="lg:col-span-2">
+          {!lines.length ? (
+            <p className="py-16 text-center text-sm text-slate-500">No lines yet. Import a file or load the sample BOM.</p>
+          ) : (
+            <div className="-mx-5 -mb-5 max-h-[520px] overflow-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0">
                   <tr>
-                    <th className="px-2 py-1.5">MPN</th>
-                    <th className="px-2 py-1.5">Qty</th>
-                    <th className="px-2 py-1.5" title="Critical lines carry higher stockout cost">Critical</th>
-                    <th />
+                    <Th>#</Th>
+                    <Th>MPN</Th>
+                    <Th>Manufacturer</Th>
+                    <Th>Description</Th>
+                    <Th right>Qty</Th>
+                    <Th>Critical</Th>
+                    <Th> </Th>
                   </tr>
                 </thead>
                 <tbody>
                   {lines.map((l, i) => (
-                    <tr key={i} className="border-t border-slate-100">
-                      <td className="px-2 py-1 font-mono">{l.mpn}</td>
-                      <td className="px-2 py-1">
-                        <input
-                          type="number"
-                          min={1}
-                          value={l.qty}
-                          onChange={(e) => setLines((x) => x.map((y, j) => (j === i ? { ...y, qty: Number(e.target.value) } : y)))}
-                          className="w-20 rounded border border-slate-200 px-1"
-                        />
-                      </td>
-                      <td className="px-2 py-1">
-                        <input type="checkbox" checked={l.critical} onChange={(e) => setLines((x) => x.map((y, j) => (j === i ? { ...y, critical: e.target.checked } : y)))} />
-                      </td>
-                      <td className="px-2 py-1 text-right">
-                        <button onClick={() => setLines((x) => x.filter((_, j) => j !== i))} className="text-slate-400 hover:text-red-600">
-                          ×
+                    <tr key={i}>
+                      <Td className="text-slate-400">{i + 1}</Td>
+                      <Td>
+                        <input value={l.mpn} onChange={(e) => upd(i, { mpn: e.target.value })} className="w-full rounded border border-transparent px-1 font-mono text-[13px] hover:border-slate-200 focus:border-indigo-400 focus:outline-none" />
+                      </Td>
+                      <Td className="text-slate-600">{l.manufacturer || "–"}</Td>
+                      <Td className="max-w-[220px] truncate text-slate-600">{l.description || "–"}</Td>
+                      <Td right>
+                        <input type="number" min={1} value={l.qty} onChange={(e) => upd(i, { qty: Number(e.target.value) })} className="w-20 rounded border border-slate-200 px-1.5 py-0.5 text-right" />
+                      </Td>
+                      <Td>
+                        <input type="checkbox" checked={l.critical} onChange={(e) => upd(i, { critical: e.target.checked })} />
+                      </Td>
+                      <Td>
+                        <button onClick={() => setLines((x) => x.filter((_, j) => j !== i))} className="text-slate-400 hover:text-red-600" aria-label="Remove">
+                          ✕
                         </button>
-                      </td>
+                      </Td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-        </Card>
-
-        <Card title="2 · Buyer assumptions (shown in every result)">
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            <label className="space-y-1">
-              <span className="text-slate-600">Display currency</span>
-              <select value={currency} onChange={(e) => setCurrency(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-1.5">
-                <option>USD</option>
-                <option>INR</option>
-                <option>EUR</option>
-              </select>
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600">Freight per distributor order</span>
-              <input value={freight} onChange={(e) => setFreight(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-1.5" />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600">Stockout cost / day (critical line)</span>
-              <input value={stockout} onChange={(e) => setStockout(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-1.5" />
-            </label>
-            <label className="space-y-1">
-              <span className="text-slate-600">Max offer age (min)</span>
-              <input value={maxAge} onChange={(e) => setMaxAge(e.target.value)} className="w-full rounded border border-slate-300 px-2 py-1.5" />
-            </label>
-          </div>
-          <p className="mt-3 text-xs font-medium text-slate-600">FX rates into {currency} (blank = offers in that currency are excluded, not guessed)</p>
-          <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
-            {Object.keys(fx)
-              .filter((k) => k !== currency)
-              .map((k) => (
-                <label key={k} className="space-y-1">
-                  <span className="text-slate-500">1 {k} =</span>
-                  <input value={fx[k]} onChange={(e) => setFx({ ...fx, [k]: e.target.value })} placeholder={currency} className="w-full rounded border border-slate-300 px-2 py-1.5" />
-                </label>
-              ))}
-          </div>
-          <p className="mt-3 text-[11px] leading-snug text-slate-500">
-            Non-critical lines carry 25% of the stockout cost. Unknown lead times are priced at 90 days for risk only and always shown as unknown.
-          </p>
-        </Card>
-
-        <Card title="3 · Run the agent">
-          <label className="flex items-start gap-2 text-xs text-slate-700">
-            <input type="checkbox" checked={forceSample || !anyLive} disabled={!anyLive} onChange={(e) => setForceSample(e.target.checked)} className="mt-0.5" />
-            <span>
-              Test mode: labelled <b>SAMPLE DATA</b> with fictional distributors.
-              {anyLive && !forceSample && <span className="block font-medium text-emerald-700">Live mode: real distributor data will be fetched.</span>}
-              {!anyLive && <span className="block text-amber-700">No distributor key configured yet, so test mode is the only option.</span>}
-            </span>
-          </label>
-          <button
-            onClick={run}
-            disabled={busy || !lines.length}
-            className="mt-4 w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {busy ? "Researching, simulating, verifying…" : `Research ${lines.length || ""} line${lines.length === 1 ? "" : "s"}`}
-          </button>
-          <ol className="mt-4 space-y-1 text-xs text-slate-600">
-            {["Research live offers (Mouser, Octopart)", "Analyse MOQ, multiples, price breaks, FX", "Simulate Cheapest / Fastest / Balanced", "Self-check and revise until clean", "Bias test: names, order, region", "Recommend (Claude, number-verified)"].map((s, i) => (
-              <li key={i} className="flex gap-2">
-                <span className="font-mono text-slate-400">{i + 1}</span>
-                {s}
-              </li>
-            ))}
-          </ol>
-          {err && <p className="mt-3 rounded bg-red-50 p-2 text-xs text-red-700">{err}</p>}
-        </Card>
+        </Panel>
       </div>
+    </>
+  );
+}
 
-      {res && (
-        <>
-          {sample && (
-            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900">
-              TEST MODE · SAMPLE DATA. Distributors, prices and stock below are fictional and must not be used to buy.
+function ConstraintsScreen({ c, setC, back, next }: { c: Cfg; setC: (c: Cfg) => void; back: () => void; next: () => void }) {
+  return (
+    <>
+      <PageHead
+        step="Step 2 of 3"
+        title="Procurement constraints"
+        sub="The harness plans against these and reports every violation. Values you enter as assumptions are labelled as yours in every result."
+        right={
+          <div className="flex gap-2">
+            <button className={btn2} onClick={back}>
+              ← Back
+            </button>
+            <button className={btn} onClick={next}>
+              Continue →
+            </button>
+          </div>
+        }
+      />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Panel title="Commercial" sub="Budget, timing and delivery">
+          <div className="grid grid-cols-2 gap-4">
+            <Field label={`Total budget (${c.currency})`} hint="Blank = no budget">
+              <input className={inputCls} value={c.budget} onChange={(e) => setC({ ...c, budget: e.target.value })} placeholder="e.g. 200000" />
+            </Field>
+            <Field label="Delivery deadline (days)" hint="Compared to stock and factory lead time">
+              <input className={inputCls} value={c.deadline} onChange={(e) => setC({ ...c, deadline: e.target.value })} />
+            </Field>
+            <Field label="Delivery country" hint="Sent to Nexar as the country">
+              <select className={inputCls} value={c.country} onChange={(e) => setC({ ...c, country: e.target.value })}>
+                {["IN", "US", "GB", "DE", "SG", "AE"].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Currency" hint="Nexar returns prices converted to this">
+              <select className={inputCls} value={c.currency} onChange={(e) => setC({ ...c, currency: e.target.value })}>
+                {["INR", "USD", "EUR"].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        </Panel>
+        <Panel title="Sourcing rules">
+          <div className="space-y-2.5">
+            <Toggle on={c.authorizedOnly} set={(b) => setC({ ...c, authorizedOnly: b })} label="Authorised distributors only" hint="Brokers and unauthorised sellers excluded at query time" />
+            <Toggle on={c.allowPartial} set={(b) => setC({ ...c, allowPartial: b })} label="Allow partial fulfilment" hint="Off: offers whose stock covers the full quantity are preferred" />
+            <Toggle on={c.avoidObsolete} set={(b) => setC({ ...c, avoidObsolete: b })} label="Avoid obsolete parts" hint="Obsolete offers are removed during validation" />
+          </div>
+        </Panel>
+        <Panel title="Your assumptions" sub="Not sourced data. Shown as assumptions in every result." className="lg:col-span-2">
+          <div className="grid gap-4 sm:grid-cols-4">
+            <Field label={`Stockout cost / day (${c.currency})`} hint="Per critical line; non-critical = 25%">
+              <input className={inputCls} value={c.stockout} onChange={(e) => setC({ ...c, stockout: e.target.value })} />
+            </Field>
+            <Field label={`Freight per distributor (${c.currency})`} hint="0 = excluded (default)">
+              <input className={inputCls} value={c.freight} onChange={(e) => setC({ ...c, freight: e.target.value })} />
+            </Field>
+            <Field label={`1 USD in ${c.currency}`} hint="Only for offers the source did not convert. Blank = excluded.">
+              <input className={inputCls} value={c.usdRate} disabled={c.currency === "USD"} onChange={(e) => setC({ ...c, usdRate: e.target.value })} />
+            </Field>
+            <Field label="Max data age (min)" hint="Older offers are flagged stale">
+              <input className={inputCls} value={c.maxAge} onChange={(e) => setC({ ...c, maxAge: e.target.value })} />
+            </Field>
+          </div>
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+function RunScreen(p: { lines: number; c: Cfg; live: boolean; mouser: boolean; demo: boolean; setDemo: (b: boolean) => void; busy: boolean; stage: number; err: string | null; run: () => void; res: RunResult | null; open: () => void }) {
+  const done = p.res && !p.busy;
+  return (
+    <>
+      <PageHead step="Step 3 of 3" title="Run the research harness" sub="Every stage executes on the server for this BOM. Results on the following screens come from this run only." />
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Panel title="Run configuration">
+          <dl className="space-y-2 text-sm">
+            {[
+              ["BOM lines", String(p.lines)],
+              ["Budget", p.c.budget ? fmt(Number(p.c.budget), p.c.currency, 0) : "none"],
+              ["Deadline", p.c.deadline ? `${p.c.deadline} days` : "none"],
+              ["Deliver to", p.c.country],
+              ["Sellers", p.c.authorizedOnly ? "authorised only" : "any"],
+              ["Partial fulfilment", p.c.allowPartial ? "allowed" : "not allowed"],
+            ].map(([k, v]) => (
+              <div key={k} className="flex justify-between">
+                <dt className="text-slate-500">{k}</dt>
+                <dd className="font-medium">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <p className="mb-2 text-xs font-medium text-slate-700">Data source</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button disabled={!p.live} onClick={() => p.setDemo(false)} className={cls("rounded-lg border px-3 py-2 text-left text-xs", !p.demo ? "border-indigo-500 bg-indigo-50 text-indigo-800" : "border-slate-200 text-slate-600", !p.live && "cursor-not-allowed opacity-40")}>
+                <span className="block font-semibold">Live</span>Nexar{p.mouser ? " + Mouser" : ""}
+              </button>
+              <button onClick={() => p.setDemo(true)} className={cls("rounded-lg border px-3 py-2 text-left text-xs", p.demo ? "border-amber-500 bg-amber-50 text-amber-900" : "border-slate-200 text-slate-600")}>
+                <span className="block font-semibold">Demo</span>Synthetic data
+              </button>
+            </div>
+            {!p.live && <p className="mt-2 text-[11px] text-amber-700">No live distributor credentials configured, so only demo mode is available.</p>}
+            {p.live && !p.demo && <p className="mt-2 text-[11px] text-slate-500">Uses about one Nexar evaluation part per BOM line. Repeat runs within the data-age window are served from memory.</p>}
+          </div>
+          <button className={cls(btn, "mt-4 w-full py-2.5")} disabled={p.busy || !p.lines} onClick={p.run}>
+            {p.busy ? "Running…" : `Run harness on ${p.lines} line${p.lines === 1 ? "" : "s"}`}
+          </button>
+          {p.err && <p className="mt-3 rounded-md bg-red-50 p-2 text-xs text-red-700">{p.err}</p>}
+        </Panel>
+        <Panel title="Pipeline" sub={done ? `Completed ${new Date(p.res!.finishedAt).toLocaleTimeString()} · ${((Date.parse(p.res!.finishedAt) - Date.parse(p.res!.startedAt)) / 1000).toFixed(1)}s on the server` : p.busy ? "Running" : "Waiting to start"} className="lg:col-span-2">
+          <ol className="space-y-1">
+            {STAGES.map(([t, d], i) => {
+              const ok = done || (p.busy && i < p.stage);
+              const active = p.busy && i === p.stage;
+              return (
+                <li key={t} className={cls("flex items-center gap-3 rounded-lg px-3 py-2.5", active && "bg-indigo-50")}>
+                  <span className={cls("grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold", ok ? "bg-emerald-600 text-white" : active ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-500")}>{ok ? "✓" : i + 1}</span>
+                  <div className="flex-1">
+                    <p className="text-sm font-medium">{t}</p>
+                    <p className="text-xs text-slate-500">{d}</p>
+                  </div>
+                  {active && <span className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />}
+                </li>
+              );
+            })}
+          </ol>
+          {p.busy && <p className="mt-3 text-[11px] text-slate-400">The progress indicator is approximate. The audit trail records the real timestamp of each step.</p>}
+          {done && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 px-4 py-3 text-sm">
+              <span>
+                {p.res!.metrics.offersRetrieved} offers · {p.res!.metrics.claimsChecked} claims checked · {p.res!.metrics.validationFailures} issues · {p.res!.metrics.revisions} revisions
+              </span>
+              <button className={btn} onClick={p.open}>
+                Open results →
+              </button>
             </div>
           )}
-          <Summary res={res} />
-          <div className="grid gap-4 md:grid-cols-3">
-            {res.strategies.map((s) => (
-              <StrategyCard key={s.key} s={s} rec={s.key === res.recommended} cur={res.assumptions.currency} />
-            ))}
-          </div>
-
-          <div className="flex flex-wrap gap-1 border-b border-slate-200">
-            {(
-              [
-                ["plan", "Recommended plan"],
-                ["offers", `All offers (${res.offers.length})`],
-                ["checks", `Self-check (${res.checks.filter((c) => c.status !== "pass").length} issues)`],
-                ["bias", `Bias test (${res.bias.filter((b) => b.passed).length}/${res.bias.length})`],
-                ["audit", `Audit trail (${res.audit.length})`],
-              ] as const
-            ).map(([k, l]) => (
-              <button
-                key={k}
-                onClick={() => setTab(k)}
-                className={`rounded-t-lg px-4 py-2 text-sm font-medium ${tab === k ? "border border-b-white border-slate-200 bg-white text-indigo-700" : "text-slate-500 hover:text-slate-800"}`}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
-
-          {tab === "plan" && <PlanTable res={res} approved={approved} setApproved={setApproved} />}
-          {tab === "offers" && <OffersTable res={res} />}
-          {tab === "checks" && <Checks res={res} />}
-          {tab === "bias" && <Bias res={res} />}
-          {tab === "audit" && <Audit res={res} />}
-        </>
-      )}
-
-      <footer className="pt-6 text-center text-xs text-slate-400">
-        roadtoycmu · Offzy · Data from Mouser Search API and Octopart via Nexar, attributed per offer. Prices and stock are indicative and not reserved.
-      </footer>
-    </main>
-  );
-}
-
-function Summary({ res }: { res: RunResult }) {
-  const s = res.strategies.find((x) => x.key === res.recommended)!;
-  const cur = res.assumptions.currency;
-  return (
-    <section className="grid gap-5 rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50 to-white p-5 shadow-sm lg:grid-cols-3">
-      <div className="lg:col-span-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
-          Recommendation · {res.recommendation.by === "claude" ? "Claude, verified against computed facts" : "deterministic rule"}
-        </p>
-        <h2 className="mt-1 text-xl font-bold">
-          {s.label} plan · {money(s.total, cur)}{" "}
-          <span className="text-sm font-normal text-slate-500">
-            ({money(s.partsCost, cur)} parts + {money(s.freightCost, cur)} freight, {s.orders} order{s.orders === 1 ? "" : "s"})
-          </span>
-        </h2>
-        <p className="mt-2 text-sm text-slate-700">{res.recommendation.rationale}</p>
-        <p className="mt-3 text-xs text-slate-500">
-          Sources: Mouser {res.modes.mouser} · Nexar {res.modes.nexar} · Claude {res.modes.claude} · Run {new Date(res.startedAt).toLocaleString()}
-        </p>
+        </Panel>
       </div>
-      <div className="space-y-3 text-sm">
-        {res.recommendation.risks.length > 0 && (
-          <div>
-            <p className="text-xs font-semibold uppercase text-red-600">Risks</p>
-            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-700">
-              {res.recommendation.risks.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <div>
-          <p className="text-xs font-semibold uppercase text-amber-700">Could not verify</p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-700">
-            {res.recommendation.unverified.slice(0, 8).map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function StrategyCard({ s, rec, cur }: { s: Strategy; rec: boolean; cur: string }) {
-  return (
-    <div className={`rounded-xl border bg-white p-4 shadow-sm ${rec ? "border-indigo-500 ring-2 ring-indigo-200" : "border-slate-200"}`}>
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">{s.label}</h3>
-        {rec && <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-semibold uppercase text-white">Recommended</span>}
-      </div>
-      <p className="text-xs text-slate-500">{s.rule}</p>
-      <p className="mt-2 text-2xl font-bold">{money(s.total, cur)}</p>
-      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
-        <dt>Parts</dt>
-        <dd className="text-right">{money(s.partsCost, cur)}</dd>
-        <dt>Freight ({s.orders} orders)</dt>
-        <dd className="text-right">{money(s.freightCost, cur)}</dd>
-        <dt>Stockout risk est.</dt>
-        <dd className="text-right">{money(s.stockoutRisk, cur)}</dd>
-        <dt>Lines in stock</dt>
-        <dd className="text-right">
-          {s.linesCovered}/{s.picks.length}
-        </dd>
-        <dt>Unresolved</dt>
-        <dd className={`text-right ${s.linesUnresolved ? "font-semibold text-red-600" : ""}`}>{s.linesUnresolved}</dd>
-        <dt>Worst lead (short lines)</dt>
-        <dd className="text-right">{s.maxLeadDaysForShortLines === null ? "none short" : `${s.maxLeadDaysForShortLines} d factory`}</dd>
-      </dl>
-      {s.concentration[0] && (
-        <div className="mt-3">
-          <div className="flex h-2 overflow-hidden rounded-full bg-slate-100">
-            {s.concentration.map((c, i) => (
-              <div key={c.distributor} style={{ width: `${c.share * 100}%` }} className={["bg-indigo-500", "bg-sky-400", "bg-emerald-400", "bg-amber-400", "bg-rose-400"][i % 5]} title={`${c.distributor} ${Math.round(c.share * 100)}%`} />
-            ))}
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500">
-            Spend: {s.concentration.map((c) => `${c.distributor} ${Math.round(c.share * 100)}%`).join(" · ")}
-          </p>
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
 function useMaps(res: RunResult) {
-  return useMemo(
-    () => ({
-      offer: new Map(res.offers.map((o) => [o.id, o])),
-      ev: new Map(res.evaluations.map((e) => [e.offerId, e])),
-      line: new Map(res.lines.map((l) => [l.id, l])),
-    }),
-    [res],
+  return useMemo(() => ({ offer: new Map(res.offers.map((o) => [o.id, o])), ev: new Map(res.evaluations.map((e) => [e.offerId, e])), line: new Map(res.lines.map((l) => [l.id, l])) }), [res]);
+}
+
+function MetricsStrip({ res }: { res: RunResult }) {
+  const m = res.metrics;
+  const tests = m.biasExecuted + m.evalExecuted;
+  const passed = m.biasPassed + m.evalPassed;
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      <Stat label="Sources" value={`${m.sources.filter((s) => s.status === "ok").length}/${m.sources.length}`} note={m.sources.map((s) => s.name.split(" ")[0]).join(", ")} />
+      <Stat label="Offers" value={m.offersRetrieved} note={`${m.offersUsable} usable after checks`} />
+      <Stat label="Claims checked" value={m.claimsChecked} note={`${m.validationPasses} validation passes`} />
+      <Stat label="Issues found" value={m.validationFailures} tone={m.validationFailures ? "warn" : "good"} />
+      <Stat label="Revisions" value={m.revisions} note="initial → final" />
+      <Stat label="Tests passed" value={`${passed}/${tests}`} tone={passed === tests ? "good" : "bad"} note="bias + robustness" />
+      <Stat label="Uncertainties" value={m.uncertainties} tone={m.uncertainties ? "warn" : undefined} />
+    </div>
+  );
+}
+
+function SummaryScreen({ res, go }: { res: RunResult; go: (s: Screen) => void }) {
+  const cur = res.assumptions.currency;
+  const s = res.strategies.find((x) => x.key === res.recommended)!;
+  const budget = res.assumptions.budget;
+  const changed = res.initial.strategy !== res.recommended || res.initial.total !== s.total;
+  return (
+    <>
+      <PageHead step="Decision" title="Executive summary" sub={`Run ${new Date(res.startedAt).toLocaleString()} · ${res.lines.length} lines · ${res.metrics.sources.map((x) => x.name).join(", ")}`} right={<button className={btn2} onClick={() => go("plan")}>View sourcing plan →</button>} />
+      <MetricsStrip res={res} />
+      <div className="mt-5 grid gap-5 lg:grid-cols-3">
+        <Panel title="Recommendation" sub={res.recommendation.by === "claude" ? "Explained by Claude; every number verified against computed facts" : "Chosen by the deterministic rule"} className="lg:col-span-2">
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <p className="text-2xl font-semibold text-[#0b1f44]">{s.label} strategy</p>
+            <p className="text-2xl font-semibold tabular-nums">{fmt(s.total, cur)}</p>
+            <p className="text-sm text-slate-500">
+              indicative · {s.orders} distributor{s.orders === 1 ? "" : "s"} · excl. shipping, duty, tax
+            </p>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate-700">{res.recommendation.rationale}</p>
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Stat label="Budget" value={budget === null ? "–" : s.total <= budget ? "Within" : "Over"} tone={budget === null ? undefined : s.total <= budget ? "good" : "bad"} note={budget === null ? "not set" : `${fmt(budget - s.total, cur, 0)} headroom`} />
+            <Stat label="Fully covered" value={`${s.linesCovered}/${res.lines.length}`} tone={s.linesCovered === res.lines.length ? "good" : "warn"} />
+            <Stat label="Short / unresolved" value={`${s.linesShort} / ${s.linesUnresolved}`} tone={s.linesShort + s.linesUnresolved ? "bad" : "good"} />
+            <Stat label="Missing data" value={s.linesMissingData} tone={s.linesMissingData ? "warn" : undefined} note="lines" />
+          </div>
+        </Panel>
+        <Panel title="Initial → final" sub="What the evaluation loop changed">
+          <div className="space-y-3 text-sm">
+            <div className="rounded-lg border border-slate-200 p-3">
+              <p className="text-[11px] font-medium uppercase text-slate-500">Initial · unvalidated draft</p>
+              <p className="mt-0.5 font-medium">
+                {sLabel(res.initial.strategy)} · {fmt(res.initial.total, cur)}
+              </p>
+            </div>
+            <p className="text-center text-xs text-slate-400">
+              ↓ {res.metrics.validationPasses} validation passes · {res.revisions.length} revision{res.revisions.length === 1 ? "" : "s"}
+            </p>
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3">
+              <p className="text-[11px] font-medium uppercase text-indigo-700">Final · validated</p>
+              <p className="mt-0.5 font-medium">
+                {s.label} · {fmt(s.total, cur)}
+              </p>
+            </div>
+            <p className="text-xs text-slate-500">{changed || res.revisions.length ? "The plan was revised after validation." : "Validation found no reason to change the plan."}</p>
+            <button className="text-xs font-medium text-indigo-600 hover:underline" onClick={() => go("verification")}>
+              See what changed →
+            </button>
+          </div>
+        </Panel>
+        <Panel title="Constraints">
+          <ul className="space-y-2.5">
+            {res.constraints.map((k) => (
+              <li key={k.name} className="flex items-start justify-between gap-3 text-sm">
+                <div>
+                  <p className="font-medium">{k.name}</p>
+                  <p className="text-xs text-slate-500">{k.detail}</p>
+                </div>
+                <Badge tone={k.status === "met" ? "green" : k.status === "not met" ? "red" : "amber"}>{k.status}</Badge>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+        <Panel title="Main risks">
+          {res.recommendation.risks.length ? (
+            <ul className="list-disc space-y-1.5 pl-4 text-sm text-slate-700">
+              {res.recommendation.risks.map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">No risks detected by the checks.</p>
+          )}
+        </Panel>
+        <Panel title="Could not verify">
+          <ul className="list-disc space-y-1.5 pl-4 text-sm text-slate-700">
+            {res.recommendation.unverified.slice(0, 8).map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </Panel>
+      </div>
+    </>
   );
 }
 
 function SourceCell({ o }: { o: Offer }) {
   return (
     <div className="leading-tight">
-      <div className={o.mode === "sample" ? "font-semibold text-amber-700" : ""}>{o.source}</div>
-      <div className="text-[10px] text-slate-400">
-        fetched {ago(o.fetchedAt)}
+      <div className={cls("text-xs", o.mode === "sample" ? "font-semibold text-amber-700" : "text-slate-700")}>{o.source}</div>
+      <div className="text-[11px] text-slate-400">
+        {time(o.fetchedAt)}
         {o.url && (
           <>
             {" · "}
             <a href={o.url} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
-              view
+              listing ↗
             </a>
           </>
         )}
@@ -448,229 +656,522 @@ function SourceCell({ o }: { o: Offer }) {
   );
 }
 
-function PlanTable({ res, approved, setApproved }: { res: RunResult; approved: boolean; setApproved: (b: boolean) => void }) {
+function download(name: string, text: string, type: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+}
+
+function PlanScreen({ res }: { res: RunResult }) {
   const m = useMaps(res);
-  const s = res.strategies.find((x) => x.key === res.recommended)!;
+  const [key, setKey] = useState(res.recommended);
+  const [ok, setOk] = useState(false);
+  const s = res.strategies.find((x) => x.key === key)!;
   const cur = res.assumptions.currency;
-  const exportCsv = () => {
-    const rows = [["MPN", "Required", "Distributor", "SKU", "Buy qty", `Unit (${cur})`, `Extended (${cur})`, "Stock", "Factory lead days", "Source", "Fetched at", "URL"]];
-    for (const p of s.picks) {
-      const l = m.line.get(p.lineId)!;
-      const o = p.offerId ? m.offer.get(p.offerId) : null;
-      const e = p.offerId ? m.ev.get(p.offerId) : null;
-      rows.push(o && e ? [l.mpn, String(l.qty), o.distributor, o.sku || "", String(e.buyQty), String(e.unitPrice), String(e.extCost), String(o.stock ?? "unknown"), String(o.factoryLeadDays ?? "unknown"), o.source, o.fetchedAt, o.url || ""] : [l.mpn, String(l.qty), "UNRESOLVED", "", "", "", "", "", "", "", "", ""]);
-    }
-    const blob = new Blob([rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `offzy-${s.key}-plan.csv`;
-    a.click();
+  const rows = s.picks.map((p) => ({ l: m.line.get(p.lineId)!, o: p.offerId ? m.offer.get(p.offerId)! : null, e: p.offerId ? m.ev.get(p.offerId)! : null }));
+  const csv = () => {
+    const h = ["MPN", "Required", "Distributor", "SKU", "Buy qty", "Price break qty", `Unit (${cur})`, `Extended (${cur})`, "Stock on hand", "MOQ", "Multiple", "Factory lead days", "Status", "Source", "Retrieved at", "URL"];
+    const out = rows.map(({ l, o, e }) =>
+      o && e ? [l.mpn, l.qty, o.distributor, o.sku ?? "", e.buyQty, e.priceBreakUsed ?? "", e.unitPrice ?? "", e.extCost ?? "", o.stock ?? "unknown", o.moq ?? "unknown", o.multiple ?? "unknown", o.factoryLeadDays ?? "unknown", e.coversQty ? "covered" : e.coversQty === false ? "short" : "stock unknown", o.source, o.fetchedAt, o.url ?? ""] : [l.mpn, l.qty, "UNRESOLVED", "", "", "", "", "", "", "", "", "", "unresolved", "", "", ""],
+    );
+    download(`subtier-${key}-plan.csv`, [h, ...out].map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n"), "text/csv");
+  };
+  const report = () => {
+    const r = res;
+    const t = [
+      `# Subtier sourcing report`,
+      ``,
+      `Run: ${r.startedAt} · Data: ${r.offers.some((o) => o.mode === "sample") ? "SAMPLE / SYNTHETIC (not for purchasing)" : "live"} · Sources: ${r.metrics.sources.map((x) => `${x.name} (${x.status})`).join(", ")}`,
+      ``,
+      `## Recommendation`,
+      `${s.label} strategy: ${fmt(s.total, cur)} indicative (parts ${fmt(s.partsCost, cur)}${s.freightCost ? ` + freight estimate ${fmt(s.freightCost, cur)}` : ""}), ${s.orders} distributor(s). Excludes shipping, duty and tax.`,
+      ``,
+      r.recommendation.rationale,
+      ``,
+      `Initial (unvalidated): ${sLabel(r.initial.strategy)} ${fmt(r.initial.total, cur)} → Final: ${sLabel(r.recommended)} ${fmt(r.strategies.find((x) => x.key === r.recommended)!.total, cur)}`,
+      ``,
+      `## Constraints`,
+      ...r.constraints.map((x) => `- ${x.name}: ${x.status} (${x.detail})`),
+      ``,
+      `## Plan (${s.label})`,
+      `| MPN | Qty | Distributor | Buy | Extended | Stock | Lead | Status |`,
+      `|---|---|---|---|---|---|---|---|`,
+      ...rows.map(({ l, o, e }) => (o && e ? `| ${l.mpn} | ${l.qty} | ${o.distributor} | ${e.buyQty} | ${fmt(e.extCost, cur)} | ${o.stock ?? "unknown"} | ${o.factoryLeadDays ?? "unknown"} d | ${e.coversQty ? "covered" : e.coversQty === false ? "short" : "unknown"} |` : `| ${l.mpn} | ${l.qty} | UNRESOLVED | | | | | |`)),
+      ``,
+      `## Risks`,
+      ...r.recommendation.risks.map((x) => `- ${x}`),
+      ``,
+      `## Could not verify`,
+      ...r.recommendation.unverified.map((x) => `- ${x}`),
+      ``,
+      `## Evaluation`,
+      `Claims checked ${r.metrics.claimsChecked} · issues ${r.metrics.validationFailures} · revisions ${r.metrics.revisions} · bias ${r.metrics.biasPassed}/${r.metrics.biasExecuted} · robustness ${r.metrics.evalPassed}/${r.metrics.evalExecuted}`,
+      ...r.revisions.map((x) => `- [${x.kind}] ${x.detail} (${x.reason})`),
+      ``,
+      `Nothing was ordered. Purchasing decisions remain with the buyer. Stock is not reserved; factory lead time is not a delivery date.`,
+    ].join("\n");
+    download(`subtier-report.md`, t, "text/markdown");
   };
   return (
-    <Card
-      title={`${s.label} plan, line by line`}
-      right={
-        <div className="flex items-center gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-slate-600">
-            <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} /> I reviewed this plan
-          </label>
-          <button onClick={exportCsv} disabled={!approved} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40">
-            Export for PO (no order placed)
-          </button>
-        </div>
-      }
-    >
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead className="text-left text-slate-500">
-            <tr className="border-b border-slate-200">
-              {["MPN", "Need", "Distributor", "Buy qty", "Unit", "Extended", "Stock on hand", "Factory lead", "Lifecycle", "Source", "Why"].map((h) => (
-                <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {s.picks.map((p) => {
-              const l = m.line.get(p.lineId)!;
-              const o = p.offerId ? m.offer.get(p.offerId) : null;
-              const e = p.offerId ? m.ev.get(p.offerId) : null;
-              return (
-                <tr key={p.lineId} className="border-b border-slate-100 align-top">
-                  <td className="px-2 py-2 font-mono">
-                    {l.mpn}
-                    {l.critical && <span className="ml-1 rounded bg-rose-50 px-1 text-[10px] text-rose-700">critical</span>}
-                  </td>
-                  <td className="px-2 py-2">{l.qty.toLocaleString()}</td>
+    <>
+      <PageHead
+        step="Decision"
+        title="Sourcing plan"
+        sub="One row per BOM line. Every figure traces to a retrieved offer and the calculation shown."
+        right={
+          <select value={key} onChange={(e) => setKey(e.target.value as typeof key)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+            {res.strategies.map((x) => (
+              <option key={x.key} value={x.key}>
+                {x.label}
+                {x.key === res.recommended ? " (recommended)" : ""}
+              </option>
+            ))}
+          </select>
+        }
+      />
+      <Panel
+        title={`${s.label} · ${fmt(s.total, cur)}`}
+        sub={`${s.orders} distributors · ${s.linesCovered}/${res.lines.length} covered · ${s.linesShort} short · ${s.linesUnresolved} unresolved`}
+        right={
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-slate-600">
+              <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> I reviewed this plan
+            </label>
+            <button className={btn2} disabled={!ok} onClick={csv}>
+              Download CSV
+            </button>
+            <button className={btn} disabled={!ok} onClick={report}>
+              Download report
+            </button>
+          </div>
+        }
+      >
+        <div className="-mx-5 -mb-5 overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <thead>
+              <tr>
+                <Th>MPN</Th>
+                <Th right>Need</Th>
+                <Th>Distributor</Th>
+                <Th right>Stock</Th>
+                <Th right>MOQ / mult</Th>
+                <Th right>Calculation</Th>
+                <Th right>Extended</Th>
+                <Th right>Factory lead</Th>
+                <Th>Status</Th>
+                <Th>Source · retrieved</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ l, o, e }) => (
+                <tr key={l.id}>
+                  <Td>
+                    <span className="font-mono text-[12px]">{l.mpn}</span>
+                    {l.critical && (
+                      <span className="ml-1.5">
+                        <Badge tone="violet">critical</Badge>
+                      </span>
+                    )}
+                  </Td>
+                  <Td right>{l.qty.toLocaleString()}</Td>
                   {o && e ? (
                     <>
-                      <td className="px-2 py-2 font-medium">{o.distributor}</td>
-                      <td className="px-2 py-2">
-                        {e.buyQty.toLocaleString()}
-                        {e.buyQty > l.qty && <span className="block text-[10px] text-amber-700">MOQ/multiple</span>}
-                      </td>
-                      <td className="px-2 py-2">{money(e.unitPrice, cur)}</td>
-                      <td className="px-2 py-2 font-medium">{money(e.extCost, cur)}</td>
-                      <td className={`px-2 py-2 ${e.coversQty === false ? "font-semibold text-red-600" : ""}`}>{val(o.stock)}</td>
-                      <td className="px-2 py-2">{val(o.factoryLeadDays, " d")}</td>
-                      <td className="px-2 py-2">{o.lifecycle || <span className="text-slate-400">not published</span>}</td>
-                      <td className="px-2 py-2">
+                      <Td className="font-medium">{o.distributor}</Td>
+                      <Td right className={e.coversQty === false ? "font-semibold text-red-600" : ""}>
+                        {num(o.stock)}
+                      </Td>
+                      <Td right>
+                        {o.moq ?? "?"} / {o.multiple ?? "?"}
+                      </Td>
+                      <Td right className="whitespace-nowrap text-[12px] text-slate-600">
+                        {e.buyQty.toLocaleString()} × {fmt(e.unitPrice, cur, 4)}
+                        <span className="block text-[10px] text-slate-400">price break @ {e.priceBreakUsed}</span>
+                      </Td>
+                      <Td right className="font-medium">
+                        {fmt(e.extCost, cur)}
+                      </Td>
+                      <Td right>{num(o.factoryLeadDays, " d")}</Td>
+                      <Td>{e.coversQty ? <Badge tone="green">covered</Badge> : e.coversQty === false ? <Badge tone="red">short</Badge> : <Badge tone="amber">stock unknown</Badge>}</Td>
+                      <Td>
                         <SourceCell o={o} />
-                      </td>
-                      <td className="px-2 py-2 text-slate-500">{p.reason}</td>
+                      </Td>
                     </>
                   ) : (
-                    <td colSpan={9} className="px-2 py-2 font-medium text-red-600">
-                      Unresolved: no verified offer. The agent will not substitute a part without engineering and buyer approval.
-                    </td>
+                    <Td colSpan={8} className="text-xs text-red-700">
+                      <span className="font-semibold">Unresolved.</span> No verified offer. Any alternative part needs engineering compatibility review and buyer approval.
+                    </Td>
                   )}
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <p className="mt-3 text-[11px] text-slate-500">
-        Factory lead time is the seller&apos;s published figure, not a delivery date. Stock on hand is not reserved. Purchasing is your decision: this tool exports a plan and places no orders.
-      </p>
-    </Card>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+      <p className="mt-3 text-[11px] text-slate-500">Stock on hand is not reserved. Factory lead time is the seller&apos;s figure, not a delivery date. Totals exclude shipping, customs and tax. Export unlocks only after you confirm review; Subtier never places orders.</p>
+    </>
   );
 }
 
-function OffersTable({ res }: { res: RunResult }) {
+function StrategiesScreen({ res }: { res: RunResult }) {
+  const cur = res.assumptions.currency;
+  const rows: [string, (s: Strategy) => React.ReactNode][] = [
+    ["Rule", (s) => <span className="text-xs text-slate-600">{s.rule}</span>],
+    ["Indicative total", (s) => <span className="font-semibold">{fmt(s.total, cur)}</span>],
+    ["Parts", (s) => fmt(s.partsCost, cur)],
+    ["Freight (your estimate)", (s) => fmt(s.freightCost, cur)],
+    ["Stockout risk (model)", (s) => fmt(s.stockoutRisk, cur)],
+    ["Distributors", (s) => s.orders],
+    ["Lines fully covered", (s) => `${s.linesCovered}/${res.lines.length}`],
+    ["Lines short", (s) => s.linesShort],
+    ["Lines unresolved", (s) => s.linesUnresolved],
+    ["Lines with missing data", (s) => s.linesMissingData],
+    ["Worst lead on short lines", (s) => (s.maxLeadDaysForShortLines === null ? "none short" : `${s.maxLeadDaysForShortLines} d`)],
+    ["Largest supplier share", (s) => (s.concentration[0] ? `${Math.round(s.concentration[0].share * 100)}% · ${s.concentration[0].distributor}` : "–")],
+    [
+      "Constraint violations",
+      (s) =>
+        s.constraintViolations.length ? (
+          <ul className="space-y-0.5 text-xs text-red-700">
+            {s.constraintViolations.slice(0, 5).map((v, i) => (
+              <li key={i}>{v}</li>
+            ))}
+          </ul>
+        ) : (
+          <Badge tone="green">none</Badge>
+        ),
+    ],
+  ];
+  return (
+    <>
+      <PageHead step="Decision" title="Strategy comparison" sub="Three plans simulated on the same validated offers with deterministic rules. These are proposed strategies, not delivery predictions." />
+      <Panel>
+        <div className="-m-5 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <Th> </Th>
+                {res.strategies.map((s) => (
+                  <th key={s.key} className={cls("border-b border-slate-200 px-4 py-3 text-left", s.key === res.recommended && "bg-indigo-50/60")}>
+                    <span className="text-sm font-semibold">{s.label}</span>
+                    {s.key === res.recommended && (
+                      <span className="ml-2">
+                        <Badge tone="blue">recommended</Badge>
+                      </span>
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([label, f]) => (
+                <tr key={label}>
+                  <td className="whitespace-nowrap border-b border-slate-100 px-4 py-2.5 text-xs font-medium text-slate-500">{label}</td>
+                  {res.strategies.map((s) => (
+                    <td key={s.key} className={cls("border-b border-slate-100 px-4 py-2.5 tabular-nums", s.key === res.recommended && "bg-indigo-50/40")}>
+                      {f(s)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+      <Panel title="Assumptions used" className="mt-5">
+        <ul className="grid gap-1.5 text-sm text-slate-700 sm:grid-cols-2">
+          <li>Stockout cost {fmt(res.assumptions.stockoutCostPerDay, cur)} per day per critical line; non-critical lines weighted 25%.</li>
+          <li>Unknown lead time priced at 90 days for risk only; always displayed as unknown.</li>
+          <li>Freight: {res.assumptions.freightPerOrder ? `${fmt(res.assumptions.freightPerOrder, cur)} per distributor (your estimate)` : "excluded"}.</li>
+          <li>Partial fulfilment {res.assumptions.allowPartial ? "allowed" : "not allowed: offers that fully cover a line are preferred"}.</li>
+        </ul>
+      </Panel>
+    </>
+  );
+}
+
+function EvidenceScreen({ res }: { res: RunResult }) {
   const m = useMaps(res);
   const cur = res.assumptions.currency;
+  const [open, setOpen] = useState<string | null>(null);
   const chosen = new Set(res.strategies.find((s) => s.key === res.recommended)!.picks.map((p) => p.offerId));
   return (
-    <Card title="Every offer found, per BOM line">
+    <>
+      <PageHead step="Evidence" title="Sources & offers" sub="Every offer that survived validation in this run, with its source, retrieval time and the original fields returned." />
+      <div className="mb-5 grid gap-3 sm:grid-cols-3">
+        {res.metrics.sources.map((s) => (
+          <div key={s.name} className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold">{s.name}</p>
+              <Badge tone={s.status === "ok" ? "green" : "red"}>{s.status === "ok" ? "ok" : "failed"}</Badge>
+            </div>
+            <p className="mt-2 text-xs text-slate-600">
+              {s.mpnsQueried} MPN(s) queried · {s.cachedLookups} from memory · {s.offers} offers
+            </p>
+            <p className="text-[11px] text-slate-400">{s.status !== "ok" ? s.status : s.fetchedAt ? `retrieved ${new Date(s.fetchedAt).toLocaleString()}` : ""}</p>
+          </div>
+        ))}
+      </div>
       <div className="space-y-4">
         {res.lines.map((l) => {
           const os = res.offers.filter((o) => o.lineId === l.id).sort((a, b) => (m.ev.get(a.id)?.extCost ?? 1e18) - (m.ev.get(b.id)?.extCost ?? 1e18));
           return (
-            <div key={l.id}>
-              <p className="text-sm font-semibold">
-                <span className="font-mono">{l.mpn}</span> <span className="font-normal text-slate-500">× {l.qty.toLocaleString()} · {os.length} offer(s)</span>
-              </p>
-              {os.length === 0 ? (
-                <p className="text-xs text-red-600">No offers found at any connected source.</p>
+            <Panel key={l.id} title={l.mpn} sub={`Need ${l.qty.toLocaleString()} · ${os.length} verified offer(s)`}>
+              {!os.length ? (
+                <p className="text-sm text-red-600">No verified offers. This line is unresolved.</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="mt-1 w-full text-xs">
-                    <thead className="text-left text-slate-400">
+                <div className="-mx-5 -mb-5 overflow-x-auto">
+                  <table className="w-full text-[13px]">
+                    <thead>
                       <tr>
-                        {["Distributor", "SKU", "Stock", "MOQ / mult", "Lead", "Buy qty", "Unit", "Extended", "Notes", "Source"].map((h) => (
-                          <th key={h} className="px-2 py-1 font-medium">
-                            {h}
-                          </th>
-                        ))}
+                        <Th>Distributor</Th>
+                        <Th>SKU</Th>
+                        <Th right>Stock</Th>
+                        <Th right>MOQ / mult</Th>
+                        <Th right>Lead</Th>
+                        <Th right>Price breaks</Th>
+                        <Th right>Extended</Th>
+                        <Th>Notes</Th>
+                        <Th>Source</Th>
                       </tr>
                     </thead>
                     <tbody>
                       {os.map((o) => {
                         const e = m.ev.get(o.id)!;
                         return (
-                          <tr key={o.id} className={`border-t border-slate-100 ${chosen.has(o.id) ? "bg-indigo-50" : ""}`}>
-                            <td className="px-2 py-1 font-medium">{o.distributor}</td>
-                            <td className="px-2 py-1 font-mono text-[10px]">{o.sku || "–"}</td>
-                            <td className="px-2 py-1">{val(o.stock)}</td>
-                            <td className="px-2 py-1">
-                              {o.moq ?? "?"} / {o.multiple ?? "?"}
-                            </td>
-                            <td className="px-2 py-1">{val(o.factoryLeadDays, " d")}</td>
-                            <td className="px-2 py-1">{e.buyQty.toLocaleString()}</td>
-                            <td className="px-2 py-1">{money(e.unitPrice, cur)}</td>
-                            <td className="px-2 py-1">{money(e.extCost, cur)}</td>
-                            <td className="px-2 py-1 text-[10px] text-slate-500">{e.notes.join(" · ")}</td>
-                            <td className="px-2 py-1">
-                              <SourceCell o={o} />
-                            </td>
-                          </tr>
+                          <Fragment key={o.id}>
+                            <tr className={chosen.has(o.id) ? "bg-indigo-50/50" : ""}>
+                              <Td className="font-medium">
+                                {o.distributor}
+                                {chosen.has(o.id) && (
+                                  <span className="ml-1.5">
+                                    <Badge tone="blue">picked</Badge>
+                                  </span>
+                                )}
+                              </Td>
+                              <Td className="font-mono text-[11px] text-slate-500">{o.sku || "–"}</Td>
+                              <Td right>{num(o.stock)}</Td>
+                              <Td right>
+                                {o.moq ?? "?"} / {o.multiple ?? "?"}
+                              </Td>
+                              <Td right>{num(o.factoryLeadDays, " d")}</Td>
+                              <Td right className="text-[11px] text-slate-600">
+                                {o.priceBreaks
+                                  .slice(0, 4)
+                                  .map((b) => `${b.qty}+ ${fmt(b.unitPrice, o.currency || cur, 3)}`)
+                                  .join(" · ")}
+                              </Td>
+                              <Td right>{fmt(e.extCost, cur)}</Td>
+                              <Td className="max-w-[200px] text-[11px] text-slate-500">{e.notes.join(" · ") || "–"}</Td>
+                              <Td>
+                                <SourceCell o={o} />
+                                {o.raw != null && (
+                                  <button onClick={() => setOpen(open === o.id ? null : o.id)} className="text-[11px] text-indigo-600 hover:underline">
+                                    {open === o.id ? "hide raw" : "raw fields"}
+                                  </button>
+                                )}
+                              </Td>
+                            </tr>
+                            {open === o.id && (
+                              <tr>
+                                <td colSpan={9} className="bg-slate-50 px-3 py-2">
+                                  <pre className="max-h-60 overflow-auto text-[11px] text-slate-700">{JSON.stringify(o.raw, null, 2)}</pre>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </tbody>
                   </table>
                 </div>
               )}
-            </div>
+            </Panel>
           );
         })}
       </div>
-    </Card>
+    </>
   );
 }
 
-function Checks({ res }: { res: RunResult }) {
-  const color = { pass: "bg-emerald-50 text-emerald-700", fixed: "bg-sky-50 text-sky-700", flag: "bg-amber-50 text-amber-800" };
+function VerificationScreen({ res }: { res: RunResult }) {
+  const passes = [...new Set(res.checks.map((c) => c.pass))];
+  const tone = { pass: "green", fixed: "blue", flag: "amber" } as const;
   return (
-    <Card title="Self-verification: each check recomputes from raw data">
-      <ul className="divide-y divide-slate-100">
-        {res.checks.map((c) => (
-          <li key={c.id} className="flex gap-3 py-2 text-sm">
-            <span className={`h-fit w-16 shrink-0 rounded px-2 py-0.5 text-center text-xs font-semibold uppercase ${color[c.status]}`}>{c.status}</span>
-            <div>
-              <p className="font-medium">{c.check}</p>
-              <p className="text-xs text-slate-600">{c.detail}</p>
+    <>
+      <PageHead step="Evaluation" title="Verification" sub="Independent checks re-derive each claim from the raw retrieved data. Issues trigger a correction and a fresh validation pass (max 2 corrections)." />
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Validation passes" value={res.metrics.validationPasses} />
+        <Stat label="Claims checked" value={res.metrics.claimsChecked} />
+        <Stat label="Issues detected" value={res.metrics.validationFailures} tone={res.metrics.validationFailures ? "warn" : "good"} />
+        <Stat label="Revisions made" value={res.metrics.revisions} />
+      </div>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Panel title="Corrections & revisions" sub="Only changes that actually happened in this run">
+          {res.revisions.length ? (
+            <ul className="space-y-3">
+              {res.revisions.map((r, i) => (
+                <li key={i} className="text-sm">
+                  <Badge tone={r.kind === "claim-rejected" ? "red" : r.kind === "strategy-changed" ? "violet" : "blue"}>{r.kind}</Badge>
+                  <p className="mt-1 text-slate-800">{r.detail}</p>
+                  <p className="text-xs text-slate-500">Reason: {r.reason}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">No revisions: the initial recommendation passed every check unchanged.</p>
+          )}
+        </Panel>
+        <Panel title="Independent critique · Claude" sub={res.critique.note}>
+          {res.critique.findings.length ? (
+            <ul className="space-y-2">
+              {res.critique.findings.map((f, i) => (
+                <li key={i} className="flex gap-2 text-sm">
+                  <Badge tone={f.severity === "high" ? "red" : f.severity === "medium" ? "amber" : "slate"}>{f.severity}</Badge>
+                  <span>
+                    {f.mpn && <span className="font-mono text-[12px] text-slate-500">{f.mpn} · </span>}
+                    {f.issue}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">{res.critique.ran ? "The reviewer raised no issues." : "Not run in this session."}</p>
+          )}
+          {res.recommendation.verifierNotes.length > 0 && (
+            <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              <p className="mb-1 font-semibold text-slate-700">Claim verifier on Claude&apos;s final explanation</p>
+              {res.recommendation.verifierNotes.map((n, i) => (
+                <p key={i}>{n}</p>
+              ))}
             </div>
-          </li>
+          )}
+        </Panel>
+        {passes.map((p) => (
+          <Panel key={p} title={`Validation pass ${p}`} sub={p === 1 ? "Run against the initial, unvalidated draft" : "Run after corrections"}>
+            <ul className="divide-y divide-slate-100">
+              {res.checks
+                .filter((c) => c.pass === p)
+                .map((c) => (
+                  <li key={c.id} className="flex gap-3 py-2.5">
+                    <span className="w-20 shrink-0">
+                      <Badge tone={tone[c.status]}>{c.status === "fixed" ? "corrected" : c.status}</Badge>
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="flex justify-between gap-2 text-sm font-medium">
+                        {c.check}
+                        <span className="whitespace-nowrap text-[11px] font-normal text-slate-400">
+                          {c.claims} checked · {c.failures} failed
+                        </span>
+                      </p>
+                      <p className="text-xs text-slate-600">{c.detail}</p>
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          </Panel>
         ))}
-      </ul>
-      {res.recommendation.verifierNotes.length > 0 && (
-        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-          <p className="font-semibold text-slate-700">Claude output verifier</p>
-          {res.recommendation.verifierNotes.map((n, i) => (
-            <p key={i}>{n}</p>
-          ))}
+      </div>
+    </>
+  );
+}
+
+function BiasScreen({ res }: { res: RunResult }) {
+  const all = res.metrics.biasExecuted + res.metrics.evalExecuted;
+  const passed = res.metrics.biasPassed + res.metrics.evalPassed;
+  return (
+    <>
+      <PageHead step="Evaluation" title="Bias & robustness" sub="Executed during this run. Identity tests use this run's validated offers. Robustness cases use clearly labelled synthetic fixtures through the same engine and validator." />
+      <div className="mb-5 grid grid-cols-3 gap-3">
+        <Stat label="Tests executed" value={all} />
+        <Stat label="Passed" value={passed} tone="good" />
+        <Stat label="Failed" value={all - passed} tone={all - passed ? "bad" : undefined} />
+      </div>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Panel title="Distributor identity invariance" sub="Same commercial facts must give the same ranking">
+          {res.bias.length ? (
+            <ul className="divide-y divide-slate-100">
+              {res.bias.map((b, i) => (
+                <li key={i} className="flex gap-3 py-2.5">
+                  <Badge tone={b.passed ? "green" : "red"}>{b.passed ? "pass" : "fail"}</Badge>
+                  <div>
+                    <p className="text-sm font-medium">{b.name}</p>
+                    <p className="text-xs text-slate-600">
+                      {b.description}. {b.detail}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">Not executed: no validated offers in this run.</p>
+          )}
+          <p className="mt-3 text-[11px] text-slate-500">Subtier ranks offers, not people, and processes no personal data. Tie-breaks use commercial facts only, never names or list order.</p>
+        </Panel>
+        <Panel title="Robustness suite" sub="SYNTHETIC test fixtures · expected vs observed">
+          <ul className="divide-y divide-slate-100">
+            {res.evalSuite.map((c, i) => (
+              <li key={i} className="py-2.5">
+                <div className="flex items-center gap-2">
+                  <Badge tone={c.passed ? "green" : "red"}>{c.passed ? "pass" : "fail"}</Badge>
+                  <p className="text-sm font-medium">{c.name}</p>
+                </div>
+                <p className="mt-1 text-xs text-slate-600">
+                  <span className="text-slate-400">Expected:</span> {c.expected}
+                </p>
+                <p className="text-xs text-slate-600">
+                  <span className="text-slate-400">Observed:</span> <span className="font-mono text-[11px]">{c.observed}</span>
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+function AuditScreen({ res }: { res: RunResult }) {
+  const tone: Record<string, Tone> = { memory: "violet", research: "blue", analyse: "slate", simulate: "slate", "self-check": "green", "bias-test": "amber", recommend: "red" };
+  const cur = res.assumptions.currency;
+  return (
+    <>
+      <PageHead step="Evaluation" title="Agent audit trail" sub="Events recorded by the server as they executed in this run. Nothing on this screen is decorative." />
+      <MetricsStrip res={res} />
+      <div className="mt-5 grid gap-5 lg:grid-cols-3">
+        <Panel title="Execution timeline" className="lg:col-span-2">
+          <ol className="relative space-y-3 border-l border-slate-200 pl-5">
+            {res.audit.map((a, i) => (
+              <li key={i} className="relative">
+                <span className="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full bg-slate-300 ring-4 ring-white" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[11px] text-slate-400">{time(a.t)}</span>
+                  <Badge tone={tone[a.step]}>{a.step}</Badge>
+                </div>
+                <p className="mt-0.5 text-sm text-slate-700">{a.msg}</p>
+              </li>
+            ))}
+          </ol>
+        </Panel>
+        <div className="space-y-5">
+          <Panel title="Initial vs final">
+            <p className="text-sm">
+              <span className="text-slate-500">Initial:</span> {sLabel(res.initial.strategy)} · {fmt(res.initial.total, cur)}
+            </p>
+            <p className="text-sm">
+              <span className="text-slate-500">Final:</span> {sLabel(res.recommended)} · {fmt(res.strategies.find((s) => s.key === res.recommended)!.total, cur)}
+            </p>
+            <p className="mt-2 text-xs text-slate-500">{res.initial.basis}</p>
+          </Panel>
+          <Panel title="Outstanding uncertainties">
+            <ul className="list-disc space-y-1.5 pl-4 text-sm text-slate-700">
+              {res.recommendation.unverified.map((u, i) => (
+                <li key={i}>{u}</li>
+              ))}
+            </ul>
+          </Panel>
         </div>
-      )}
-    </Card>
-  );
-}
-
-function Bias({ res }: { res: RunResult }) {
-  return (
-    <Card title="Bias test: identical commercial facts must give identical rankings">
-      <p className="mb-3 text-xs text-slate-600">
-        The agent re-runs all three strategies with distributor identities hidden, renamed, tagged with different countries, and with offers in a different order. A pass means every pick (compared by price, stock, lead time, MOQ, multiple and lifecycle) and every total is unchanged. The agent processes no personal data and never scores people.
-      </p>
-      <ul className="divide-y divide-slate-100">
-        {res.bias.map((b, i) => (
-          <li key={i} className="flex gap-3 py-2 text-sm">
-            <span className={`h-fit w-14 shrink-0 rounded px-2 py-0.5 text-center text-xs font-semibold uppercase ${b.passed ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{b.passed ? "pass" : "fail"}</span>
-            <div>
-              <p className="font-medium">{b.name}</p>
-              <p className="text-xs text-slate-600">
-                {b.description}. {b.detail}
-              </p>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
-function Audit({ res }: { res: RunResult }) {
-  const c: Record<string, string> = {
-    memory: "bg-violet-50 text-violet-700",
-    research: "bg-sky-50 text-sky-700",
-    analyse: "bg-slate-100 text-slate-700",
-    simulate: "bg-indigo-50 text-indigo-700",
-    "self-check": "bg-emerald-50 text-emerald-700",
-    "bias-test": "bg-amber-50 text-amber-800",
-    recommend: "bg-rose-50 text-rose-700",
-  };
-  return (
-    <Card title="Audit trail: what the agent researched, checked and changed">
-      <ol className="space-y-1.5 font-mono text-xs">
-        {res.audit.map((a, i) => (
-          <li key={i} className="flex gap-2">
-            <span className="shrink-0 text-slate-400">{new Date(a.t).toLocaleTimeString()}</span>
-            <span className={`h-fit w-20 shrink-0 rounded px-1.5 text-center ${c[a.step]}`}>{a.step}</span>
-            <span className="text-slate-700">{a.msg}</span>
-          </li>
-        ))}
-      </ol>
-    </Card>
+      </div>
+    </>
   );
 }

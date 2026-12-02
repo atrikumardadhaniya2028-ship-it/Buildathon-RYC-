@@ -46,8 +46,9 @@ function allowedNumbers(facts: unknown): Set<string> {
   return set;
 }
 
-export function verifyRec(rec: Rec, facts: unknown): string[] {
+export function verifyRec(rec: Rec, facts: unknown): { errs: string[]; checked: number } {
   const errs: string[] = [];
+  let checked = 1;
   if (!["cheapest", "fastest", "balanced"].includes(rec.recommended)) errs.push(`Unknown strategy "${rec.recommended}"`);
   const ok = allowedNumbers(facts);
   const text = [rec.rationale, ...rec.risks, ...rec.unverified].join(" ");
@@ -55,14 +56,16 @@ export function verifyRec(rec: Rec, facts: unknown): string[] {
   // Ignore digits that are part of a part number or identifier (e.g. STM32F103C8T6, Vendor 2).
   const prose = text.replace(/[A-Za-z0-9\-\/.]*[A-Za-z][A-Za-z0-9\-\/.]*\d[A-Za-z0-9\-\/.]*|\b\d+[A-Za-z][\w\-\/.]*/g, " ").replace(/Vendor \d+/g, " ");
   for (const n of numbersIn(prose)) {
+    checked++;
     const hit =
       [0, 1, 2].some((d) => ok.has(n.toFixed(d))) ||
       ok.has(String(n)) ||
       nums.some((x) => Math.abs(x - n) <= Math.max(0.01, Math.abs(x) * 0.0005));
     if (!hit) errs.push(`Number ${n} is not in the facts`);
   }
-  if (/reserved|guaranteed delivery|will arrive on/i.test(text)) errs.push("Claims reservation or a delivery date");
-  return errs;
+  checked++;
+  if (/(is|are|been) reserved|guaranteed delivery|will arrive on/i.test(text)) errs.push("Claims reservation or a delivery date");
+  return { errs, checked };
 }
 
 const TOOL: Anthropic.Tool = {
@@ -117,10 +120,12 @@ function parse(text: string): Rec {
 export async function claudeRecommend(
   facts: unknown,
   log: (m: string) => void,
-): Promise<{ rec: Rec | null; notes: string[] }> {
+): Promise<{ rec: Rec | null; notes: string[]; claimsChecked: number; rejected: { attempt: number; errs: string[]; rationale: string }[] }> {
   const client = new Anthropic();
   const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
   const notes: string[] = [];
+  let claimsChecked = 0;
+  const rejected: { attempt: number; errs: string[]; rationale: string }[] = [];
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: `FACTS:\n${JSON.stringify(facts)}` }];
   for (let attempt = 1; attempt <= 3; attempt++) {
     let out;
@@ -133,13 +138,16 @@ export async function claudeRecommend(
       continue;
     }
     const rec = toRec(out.input);
-    const errs = verifyRec(rec, facts);
+    const v = verifyRec(rec, facts);
+    const errs = v.errs;
+    claimsChecked += v.checked;
     if (!errs.length) {
       notes.push(`Attempt ${attempt}: every number and claim verified against computed facts`);
       log(`Claude attempt ${attempt}: recommendation verified (${model})`);
-      return { rec, notes };
+      return { rec, notes, claimsChecked, rejected };
     }
     notes.push(`Attempt ${attempt} rejected: ${errs.join("; ")}`);
+    rejected.push({ attempt, errs, rationale: rec.rationale });
     log(`Claude attempt ${attempt} rejected by verifier: ${errs.join("; ")}`);
     messages.push(
       { role: "assistant", content: out.content },
@@ -156,7 +164,7 @@ export async function claudeRecommend(
       },
     );
   }
-  return { rec: null, notes };
+  return { rec: null, notes, claimsChecked, rejected };
 }
 
 // Bias probe on the model itself: same facts with real vs anonymised distributor names.
@@ -167,4 +175,49 @@ export async function claudeNameProbe(factsReal: unknown, factsAnon: unknown): P
     toRec((await ask(client, model, [{ role: "user", content: `FACTS:\n${JSON.stringify(f)}` }])).input).recommended;
   const [real, anon] = await Promise.all([one(factsReal), one(factsAnon)]);
   return { real, anon };
+}
+
+// Independent critique of the DRAFT plan, run before validation results are applied.
+// Separate prompt from the recommender; it can only raise questions, never change numbers.
+export type Critique = { mpn: string | null; issue: string; severity: "high" | "medium" | "low" };
+
+const CRITIC = `You are an independent procurement reviewer. You receive a DRAFT sourcing plan built from raw search results and the buyer's constraints.
+Find oversights: wrong-part risk, stock below required quantity, ignored price breaks, lifecycle risk, deadline or budget problems, missing delivery data, supplier concentration, unsupported assumptions.
+Only reference facts present in the input. Do not invent prices, stock or dates. Do not propose substitute part numbers.
+Submit at most 8 findings with the submit_critique tool.`;
+
+export async function claudeCritique(draft: unknown): Promise<Critique[]> {
+  const client = new Anthropic();
+  const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
+  const res = await client.messages.create({
+    model,
+    max_tokens: 1500,
+    system: CRITIC,
+    messages: [{ role: "user", content: `DRAFT:\n${JSON.stringify(draft)}` }],
+    tools: [
+      {
+        name: "submit_critique",
+        description: "Submit review findings.",
+        input_schema: {
+          type: "object",
+          properties: {
+            findings: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { mpn: { type: ["string", "null"] }, issue: { type: "string" }, severity: { type: "string", enum: ["high", "medium", "low"] } },
+                required: ["issue", "severity"],
+              },
+            },
+          },
+          required: ["findings"],
+        },
+      },
+    ],
+    tool_choice: { type: "tool", name: "submit_critique" },
+  });
+  const b = res.content.find((c) => c.type === "tool_use");
+  if (!b || b.type !== "tool_use") return [];
+  const f = (b.input as { findings?: Critique[] }).findings || [];
+  return f.slice(0, 8).map((x) => ({ mpn: x.mpn ?? null, issue: String(x.issue), severity: x.severity }));
 }

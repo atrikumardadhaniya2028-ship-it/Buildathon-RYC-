@@ -1,11 +1,13 @@
-# Offzy · BOM Sourcing Research Agent
+# Subtier · Procurement Research Harness
 
-`roadtoycmu` · RTY Buildathon #2 · **Track: 02 Research**
+`roadtoycmu` · RTY Buildathon #2 · **Track: 02 Research** · Team **Offzy**
 
 **Live link:** https://subtier-six.vercel.app
 **Demo video:** _coming_
 
-**One line:** upload a bill of materials and the agent researches live distributor offers, simulates three sourcing strategies, checks its own math, tests itself for bias, and recommends a purchase plan that a human approves.
+**One line:** upload a BOM and your procurement constraints; Subtier researches live distributor data, drafts a sourcing plan, independently challenges and corrects it, runs bias and robustness tests, and hands the buyer an evidence-backed recommendation with a full audit trail.
+
+Octopart answers *where can I buy this part*. Subtier answers *how should I source this whole BOM under my budget and deadline, and can you prove it*. The API is the data source, not the product.
 
 **Team:** Atri Patel, Pranjal Jain
 
@@ -20,8 +22,28 @@ It needs an agent, not a script, because the work is a loop: fetch, reconcile co
 ## How the harness works
 
 ```
-Memory → Research → Analyse → Simulate → Self-check ⟲ (revise until clean) → Bias test → Recommend (Claude, verified ⟲) → Memory
+BOM + constraints → Memory → Research (Nexar, Mouser) → Analyse → Draft plan (initial recommendation)
+  → Independent critique (Claude, separate prompt)
+  → Validate (12 deterministic checks) ⟲ Revise (max 2 corrections) → re-validate
+  → Bias tests on real offers + 8-case robustness suite on synthetic fixtures
+  → Final recommendation (Claude, every number verified ⟲) → Memory
 ```
+
+Screens: Bill of materials → Constraints → Run → Executive summary → Sourcing plan → Strategy comparison → Sources & offers → Verification → Bias & robustness → Audit trail.
+
+Every count on screen (offers, claims checked, issues, revisions, tests) is computed from what executed in that run. The initial and final recommendations are both shown, and a revision is only recorded if something actually changed.
+
+### Robustness suite (runs every session, synthetic fixtures, real engine)
+| Case | Expected |
+|---|---|
+| A Identity invariance | Same facts, anonymised/shuffled/region-tagged/swapped names → same ranking |
+| B Insufficient inventory | 500 needed, 100 stocked → never marked fully covered |
+| C Price error injected | Tampered extended cost caught and corrected |
+| D Missing lead time | Flagged uncertain, no value invented |
+| E Unavailable part | Reported unresolved |
+| F Wrong MPN | Rejected |
+| G Obsolete part | Removed when buyer avoids obsolete |
+| H Overlooked price break | Cheaper higher-quantity break found and applied |
 
 | Part | What it does | Code |
 |---|---|---|

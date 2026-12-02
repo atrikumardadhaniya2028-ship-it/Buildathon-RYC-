@@ -8,7 +8,15 @@ export const normMpn = (s: string) => s.toUpperCase().replace(/\s+/g, "");
 // Unknown lead times are priced at this many days for risk only. Shown in the UI as an assumption.
 export const UNKNOWN_LEAD_RISK_DAYS = 90;
 
-export function evaluate(line: BomLine, o: Offer, a: Assumptions): Evaluation {
+const loose = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+export function looseMatch(a: string, b: string) {
+  const x = loose(a), y = loose(b);
+  return x === y || x.startsWith(y) || y.startsWith(x);
+}
+
+// strict=false is the first-pass draft: it accepts the search engine's closest match,
+// as a quick human first pass would. Validation then enforces exact MPN matches.
+export function evaluate(line: BomLine, o: Offer, a: Assumptions, strict = true): Evaluation {
   const notes: string[] = [];
   const ev: Evaluation = {
     offerId: o.id,
@@ -20,8 +28,11 @@ export function evaluate(line: BomLine, o: Offer, a: Assumptions): Evaluation {
     notes,
   };
   if (normMpn(o.matchedMpn) !== normMpn(line.mpn)) {
-    notes.push(`MPN mismatch: offer is for ${o.matchedMpn}`);
-    return ev;
+    if (strict || !looseMatch(o.matchedMpn, line.mpn)) {
+      notes.push(`MPN mismatch: offer is for ${o.matchedMpn}`);
+      return ev;
+    }
+    notes.push(`Draft accepted closest match ${o.matchedMpn}`);
   }
   if (!o.priceBreaks.length || !o.currency) {
     notes.push("No price published: price unknown");
@@ -40,6 +51,15 @@ export function evaluate(line: BomLine, o: Offer, a: Assumptions): Evaluation {
   if (buy > line.qty) notes.push(`Buy ${buy} (MOQ ${moq}, multiple ${mult}) for ${line.qty} required`);
   let br = o.priceBreaks[0];
   for (const b of o.priceBreaks) if (b.qty <= buy) br = b;
+  if (strict) {
+    // Price-break optimisation: buying up to a higher break can cost less in total.
+    const opt = bestBreak(o, buy, mult);
+    if (opt.qty !== buy) {
+      notes.push(`Buying ${opt.qty} (price break) costs less than ${buy}`);
+      buy = opt.qty;
+      br = opt.br;
+    }
+  }
   ev.buyQty = buy;
   ev.priceBreakUsed = br.qty;
   ev.unitPrice = round(br.unitPrice * fx, 6);
@@ -48,6 +68,18 @@ export function evaluate(line: BomLine, o: Offer, a: Assumptions): Evaluation {
   if (o.stock === null) notes.push("Stock not published: unknown");
   if (o.lifecycle && /obsolete|nrnd|not recommended|eol/i.test(o.lifecycle)) notes.push(`Lifecycle: ${o.lifecycle}`);
   return ev;
+}
+
+export function bestBreak(o: Offer, minBuy: number, mult: number) {
+  let best = { qty: minBuy, br: o.priceBreaks[0], cost: Infinity };
+  for (const b of o.priceBreaks) if (b.qty <= minBuy) best = { qty: minBuy, br: b, cost: b.unitPrice * minBuy };
+  for (const b of o.priceBreaks) {
+    if (b.qty <= minBuy) continue;
+    const q = Math.ceil(b.qty / mult) * mult;
+    const c = b.unitPrice * q;
+    if (c < best.cost - 1e-9 && (o.stock === null || q <= Math.max(o.stock, minBuy))) best = { qty: q, br: b, cost: c };
+  }
+  return best;
 }
 
 export const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
@@ -96,7 +128,12 @@ export function simulate(lines: BomLine[], offers: Offer[], evals: Evaluation[],
     const chosen = new Map<string, Cand>();
     const picks: Pick[] = [];
     for (const l of lines) {
-      const cs = [...(cands.get(l.id) || [])];
+      let cs = [...(cands.get(l.id) || [])];
+      if (!a.allowPartial) {
+        // Partial fulfilment not allowed: only offers whose stock covers the line, if any exist.
+        const full = cs.filter((c) => c.e.coversQty === true);
+        if (full.length) cs = full;
+      }
       if (!cs.length) {
         picks.push({ lineId: l.id, offerId: null, reason: "No usable offer found" });
         continue;
@@ -186,6 +223,21 @@ export function simulate(lines: BomLine[], offers: Offer[], evals: Evaluation[],
       linesCovered: [...chosen.values()].filter((c) => c.e.coversQty === true).length,
       linesUnresolved: lines.length - chosen.size,
       maxLeadDaysForShortLines: short.length ? Math.max(...short.map(leadRiskDays)) : null,
+      linesShort: [...chosen.values()].filter((c) => c.e.coversQty === false).length,
+      linesMissingData: [...chosen.values()].filter((c) => c.o.stock === null || (c.e.coversQty !== true && c.o.factoryLeadDays === null)).length,
+      constraintViolations: [
+        ...(a.budget !== null && parts > a.budget ? [`Over budget by ${a.currency} ${round(parts - a.budget)}`] : []),
+        ...(!a.allowPartial ? lines.filter((l) => chosen.get(l.id)?.e.coversQty === false).map((l) => `${l.mpn}: partial fulfilment only`) : []),
+        ...(a.deadlineDays !== null
+          ? lines
+              .filter((l) => {
+                const c = chosen.get(l.id);
+                return c && c.e.coversQty !== true && (c.o.factoryLeadDays === null || c.o.factoryLeadDays > a.deadlineDays!);
+              })
+              .map((l) => `${l.mpn}: may miss ${a.deadlineDays}-day deadline`)
+          : []),
+        ...lines.filter((l) => !chosen.get(l.id)).map((l) => `${l.mpn}: unresolved`),
+      ],
       concentration: [...byDist.entries()]
         .map(([distributor, v]) => ({ distributor, share: parts ? round(v / parts, 4) : 0 }))
         .sort((x, y) => y.share - x.share),
