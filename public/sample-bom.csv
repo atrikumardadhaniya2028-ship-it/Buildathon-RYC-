@@ -1,0 +1,9 @@
+mpn,manufacturer,description,qty,critical
+STM32F103C8T6,STMicroelectronics,MCU 32-bit ARM Cortex-M3,50,yes
+LM1117IMPX-3.3/NOPB,Texas Instruments,LDO regulator 3.3V 800mA,50,yes
+GRM188R71H104KA93D,Murata,Capacitor MLCC 0.1uF 50V 0603,1000,no
+RC0603FR-0710KL,YAGEO,Resistor 10k 1% 0603,1000,no
+USB4105-GF-A,GCT,USB-C receptacle,50,no
+ESP32-C3-MINI-1-N4,Espressif,Wi-Fi/BLE module,50,yes
+TPS62160DGKR,Texas Instruments,Buck converter 3-17V 1A,50,yes
+BAT54S,Nexperia,Schottky diode dual series,100,no
