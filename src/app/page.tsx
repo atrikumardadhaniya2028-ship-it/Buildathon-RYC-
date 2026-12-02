@@ -663,6 +663,13 @@ function PlanScreen({ res }: { res: RunResult }) {
       `|---|---|---|---|---|---|---|---|`,
       ...rows.map(({ l, o, e }) => (o && e ? `| ${l.mpn} | ${l.qty} | ${o.distributor} | ${e.buyQty} | ${fmt(e.extCost, cur)} | ${o.stock ?? "unknown"} | ${o.factoryLeadDays ?? "unknown"} d | ${e.coversQty ? "covered" : e.coversQty === false ? "short" : "unknown"} |` : `| ${l.mpn} | ${l.qty} | UNRESOLVED | | | | | |`)),
       ``,
+      `## Purchase orders by distributor`,
+      ...[...new Set(rows.filter((x) => x.o).map((x) => x.o!.distributor))].flatMap((d) => [
+        ``,
+        `### ${d}`,
+        ...rows.filter((x) => x.o?.distributor === d).map(({ l, o, e }) => `- ${l.mpn} · SKU ${o!.sku || "–"} · qty ${e!.buyQty} · ${fmt(e!.extCost, cur)}${o!.url ? ` · ${o!.url}` : ""}`),
+      ]),
+      ``,
       `## Risks`,
       ...r.recommendation.risks.map((x) => `- ${x}`),
       ``,
@@ -771,6 +778,42 @@ function PlanScreen({ res }: { res: RunResult }) {
             </tbody>
           </table>
         </div>
+      </Panel>
+      <Panel title="Purchase orders by distributor" sub="One order per supplier. Open each listing to buy; prices and stock are as retrieved and may change." className="mt-5">
+        <div className="grid gap-4 md:grid-cols-2">
+          {[...new Set(rows.filter((r) => r.o).map((r) => r.o!.distributor))].map((d) => {
+            const rs = rows.filter((r) => r.o?.distributor === d);
+            const sub = rs.reduce((n, r) => n + (r.e?.extCost ?? 0), 0);
+            return (
+              <div key={d} className="rounded-lg border border-slate-200">
+                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+                  <p className="text-sm font-semibold">{d}</p>
+                  <p className="text-sm font-semibold tabular-nums">{fmt(sub, cur)}</p>
+                </div>
+                <ul className="divide-y divide-slate-100">
+                  {rs.map(({ l, o, e }) => (
+                    <li key={l.id} className="flex items-center justify-between gap-3 px-4 py-2 text-[13px]">
+                      <div className="min-w-0">
+                        <p className="font-mono text-[12px]">{l.mpn}</p>
+                        <p className="text-[11px] text-slate-500">
+                          SKU {o!.sku || "–"} · order {e!.buyQty.toLocaleString()} · {fmt(e!.extCost, cur)}
+                        </p>
+                      </div>
+                      {o!.url ? (
+                        <a href={o!.url} target="_blank" rel="noreferrer" className="shrink-0 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                          Open listing ↗
+                        </a>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">no link</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+        {rows.some((r) => !r.o) && <p className="mt-3 text-xs text-red-700">Unresolved, no supplier: {rows.filter((r) => !r.o).map((r) => r.l.mpn).join(", ")}</p>}
       </Panel>
       <p className="mt-3 text-[11px] text-slate-500">Stock on hand is not reserved. Factory lead time is the seller&apos;s figure, not a delivery date. Totals exclude shipping, customs and tax. Subtier never places orders; export unlocks after you confirm review.</p>
     </>
