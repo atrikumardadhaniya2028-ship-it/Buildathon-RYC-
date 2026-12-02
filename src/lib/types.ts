@@ -50,6 +50,19 @@ export type Assumptions = {
   allowPartial: boolean;
 };
 
+export type DocEvidence = {
+  mpn: string;
+  manufacturer: string | null;
+  domain: string | null;
+  status: "verified" | "partly verified" | "not found" | "skipped" | "failed";
+  note: string;
+  url: string | null;
+  title: string | null;
+  fetchedAt: string | null;
+  lifecycle: { value: string; quote: string; verified: boolean } | null;
+  facts: { fact: string; quote: string; verified: boolean }[];
+};
+
 export type EvalCase = { name: string; expected: string; observed: string; passed: boolean };
 
 export type Evaluation = {
@@ -106,6 +119,9 @@ export type Revision = { kind: "offer-removed" | "pick-changed" | "strategy-chan
 export type Metrics = {
   sources: SourceReport[];
   offersRetrieved: number;
+  docsResearched: number;
+  docQuotesVerified: number;
+  docQuotesRejected: number;
   offersUsable: number;
   claimsChecked: number;
   validationFailures: number;
@@ -137,7 +153,7 @@ export type RunResult = {
   runId: string;
   startedAt: string;
   finishedAt: string;
-  modes: { mouser: string; nexar: string; claude: string };
+  modes: { mouser: string; nexar: string; claude: string; firecrawl: string };
   lines: BomLine[];
   offers: Offer[];
   evaluations: Evaluation[];
@@ -156,6 +172,7 @@ export type RunResult = {
   metrics: Metrics;
   bias: BiasCase[];
   evalSuite: EvalCase[];
+  docs: DocEvidence[];
   critique: { ran: boolean; note: string; findings: { mpn: string | null; issue: string; severity: string }[] };
   constraints: { name: string; status: "met" | "not met" | "unknown"; detail: string }[];
   audit: AuditEntry[];

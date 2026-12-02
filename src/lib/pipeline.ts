@@ -4,7 +4,8 @@
 // Every metric returned is counted from what actually executed in this run.
 
 import { biasTests } from "./bias";
-import { claudeConfigured, claudeCritique, claudeNameProbe, claudeRecommend } from "./claude";
+import { claudeConfigured, claudeCritique, claudeExtractDoc, claudeNameProbe, claudeRecommend } from "./claude";
+import { findManufacturerDoc, firecrawlConfigured, manufacturerDomain } from "./sources/firecrawl";
 import { evaluate, round, simulate } from "./engine";
 import { runChecks } from "./checks";
 import { runEvalSuite } from "./evalsuite";
@@ -12,7 +13,7 @@ import { getCached, lastRunFor, putCached, rememberRun } from "./memory";
 import { mouserConfigured, mouserLookup, type RawOffer } from "./sources/mouser";
 import { nexarConfigured, nexarLookup } from "./sources/nexar";
 import { sampleLookup } from "./sources/sample";
-import type { Assumptions, AuditEntry, BiasCase, BomLine, CheckResult, DraftRec, Evaluation, Offer, Revision, RunResult, SourceReport, Strategy, StrategyKey } from "./types";
+import type { DocEvidence, Assumptions, AuditEntry, BiasCase, BomLine, CheckResult, DraftRec, Evaluation, Offer, Revision, RunResult, SourceReport, Strategy, StrategyKey } from "./types";
 
 type Source = { name: string; lookup: (mpns: string[]) => Promise<Record<string, RawOffer[]>> };
 
@@ -27,7 +28,7 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
   const startedAt = new Date().toISOString();
   const audit: AuditEntry[] = [];
   const log = (step: AuditEntry["step"], msg: string) => audit.push({ t: new Date().toISOString(), step, msg });
-  const modes = { mouser: "not configured", nexar: "not configured", claude: claudeConfigured() ? "configured" : "not configured" };
+  const modes = { mouser: "not configured", nexar: "not configured", claude: claudeConfigured() ? "configured" : "not configured", firecrawl: firecrawlConfigured() ? "configured" : "not configured" };
   const revisions: Revision[] = [];
   const sourceReports: SourceReport[] = [];
 
@@ -104,6 +105,56 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
   const offersRetrieved = offers.length;
   const lineOf = (o: Offer) => lines.find((l) => l.id === o.lineId)!;
   log("research", `Research complete: ${offersRetrieved} offer(s) across ${new Set(offers.map((o) => o.distributor)).size} distributor(s).`);
+
+  // ---------- Targeted documentation research (Firecrawl → Claude → quote verification) ----------
+  const docs: DocEvidence[] = [];
+  const isLive = offers.some((o) => o.mode === "live");
+  if (firecrawlConfigured() && claudeConfigured() && isLive) {
+    const maxDocs = Math.max(0, Number(process.env.FIRECRAWL_MAX_DOCS || 3));
+    // Only lines that matter and lack lifecycle data from the distributor feed; critical lines first.
+    const candidates = [...lines]
+      .sort((x, y) => Number(y.critical) - Number(x.critical))
+      .filter((l) => offers.some((o) => o.lineId === l.id) && !offers.some((o) => o.lineId === l.id && o.lifecycle));
+    const chosen = candidates.slice(0, maxDocs);
+    for (const l of candidates.slice(maxDocs)) docs.push({ mpn: l.mpn, manufacturer: null, domain: null, status: "skipped", note: `Not researched: per-run limit of ${maxDocs} documentation lookups`, url: null, title: null, fetchedAt: null, lifecycle: null, facts: [] });
+    log("research", `Documentation research: ${chosen.length} part(s) selected (${chosen.filter((l) => l.critical).length} critical); manufacturer domains only, no crawling.`);
+    const norm = (t: string) => t.toLowerCase().replace(/[\s*_`#>|-]+/g, " ").trim();
+    await Promise.all(
+      chosen.map(async (l) => {
+        const mfr = l.manufacturer || offers.find((o) => o.lineId === l.id && o.manufacturer)?.manufacturer || null;
+        const domain = manufacturerDomain(mfr);
+        const base: DocEvidence = { mpn: l.mpn, manufacturer: mfr, domain, status: "skipped", note: "", url: null, title: null, fetchedAt: null, lifecycle: null, facts: [] };
+        if (!domain) {
+          docs.push({ ...base, note: `Manufacturer domain unknown for "${mfr ?? "unknown"}"; not searched rather than crawling the open web` });
+          return;
+        }
+        try {
+          const page = await findManufacturerDoc(l.mpn, domain);
+          if (!page) {
+            docs.push({ ...base, status: "not found", note: `No page for ${l.mpn} found on ${domain}` });
+            return;
+          }
+          const ex = await claudeExtractDoc(l.mpn, page.markdown);
+          const body = norm(page.markdown);
+          const ok = (q: string) => q.trim().length >= 4 && body.includes(norm(q));
+          const facts = ex.facts.map((f) => ({ ...f, verified: ok(f.quote) }));
+          const lifecycle = ex.lifecycle ? { ...ex.lifecycle, verified: ok(ex.lifecycle.quote) } : null;
+          const nOk = facts.filter((f) => f.verified).length + (lifecycle?.verified ? 1 : 0);
+          const nAll = facts.length + (lifecycle ? 1 : 0);
+          docs.push({ ...base, status: nAll && nOk === nAll ? "verified" : nOk ? "partly verified" : "not found", note: `${nOk}/${nAll} extracted claim(s) matched verbatim on the page`, url: page.url, title: page.title, fetchedAt: new Date().toISOString(), lifecycle, facts });
+          if (lifecycle?.verified) {
+            for (const o of offers) if (o.lineId === l.id && !o.lifecycle) o.lifecycle = `${lifecycle.value} (manufacturer page)`;
+          }
+        } catch (e) {
+          docs.push({ ...base, status: "failed", note: e instanceof Error ? e.message : String(e) });
+        }
+      }),
+    );
+    modes.firecrawl = docs.some((d) => d.url) ? "live" : modes.firecrawl;
+    for (const d of docs.filter((x) => x.url || x.status === "failed")) log("research", `${d.mpn} @ ${d.domain}: ${d.status}. ${d.note}${d.lifecycle?.verified ? `; lifecycle "${d.lifecycle.value}" applied` : ""}.`);
+  } else if (firecrawlConfigured()) {
+    log("research", isLive ? "Documentation research skipped: Claude not configured." : "Documentation research skipped in demo mode (manufacturer pages are only read for live parts).");
+  }
 
   // ---------- Analyse + draft plan (first pass, unvalidated) ----------
   let evals: Evaluation[] = offers.map((o) => evaluate(lineOf(o), o, a, false));
@@ -322,8 +373,10 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
   rememberRun({ bomKey, runId: startedAt, at: startedAt, recommended, total: rs.total });
   if (prev && prev.total !== rs.total) log("memory", `Change since last run: total ${prev.total} → ${rs.total}.`);
 
-  const claimsChecked = allChecks.reduce((s, c) => s + c.claims, 0) + claudeClaims;
-  const validationFailures = allChecks.reduce((s, c) => s + c.failures, 0) + revisions.filter((r) => r.kind === "claim-rejected").length;
+  const docClaims = docs.reduce((n, d) => n + d.facts.length + (d.lifecycle ? 1 : 0), 0);
+  const docRejected = docs.reduce((n, d) => n + d.facts.filter((f) => !f.verified).length + (d.lifecycle && !d.lifecycle.verified ? 1 : 0), 0);
+  const claimsChecked = allChecks.reduce((s, c) => s + c.claims, 0) + claudeClaims + docClaims;
+  const validationFailures = allChecks.reduce((s, c) => s + c.failures, 0) + revisions.filter((r) => r.kind === "claim-rejected").length + docRejected;
 
   return {
     runId: startedAt,
@@ -342,9 +395,13 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
     critique,
     constraints,
     evalSuite,
+    docs,
     metrics: {
       sources: sourceReports,
       offersRetrieved,
+      docsResearched: docs.filter((d) => d.url).length,
+      docQuotesVerified: docs.reduce((n, d) => n + d.facts.filter((f) => f.verified).length + (d.lifecycle?.verified ? 1 : 0), 0),
+      docQuotesRejected: docs.reduce((n, d) => n + d.facts.filter((f) => !f.verified).length + (d.lifecycle && !d.lifecycle.verified ? 1 : 0), 0),
       offersUsable: evals.filter((e) => e.extCost !== null).length,
       claimsChecked,
       validationFailures,

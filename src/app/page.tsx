@@ -121,6 +121,7 @@ function PageHead({ step, title, sub, right }: { step?: string; title: string; s
 
 const STAGES = [
   ["Research", "Query distributor data for every MPN"],
+  ["Documentation", "Firecrawl reads the manufacturer's own page; quotes verified"],
   ["Analyse", "MOQ, multiples, price breaks, currency, stock"],
   ["Simulate", "Cheapest, fastest and balanced plans"],
   ["Critique", "Independent Claude review of the draft"],
@@ -132,7 +133,7 @@ const STAGES = [
 type Cfg = { budget: string; deadline: string; country: string; currency: string; authorizedOnly: boolean; allowPartial: boolean; avoidObsolete: boolean; freight: string; stockout: string; usdRate: string; maxAge: string };
 
 export default function App() {
-  const [status, setStatus] = useState<{ mouser: boolean; nexar: boolean; claude: boolean } | null>(null);
+  const [status, setStatus] = useState<{ mouser: boolean; nexar: boolean; claude: boolean; firecrawl?: boolean } | null>(null);
   const [screen, setScreen] = useState<Screen>("bom");
   const [lines, setLines] = useState<InLine[]>([]);
   const [manual, setManual] = useState({ mpn: "", qty: "", critical: false });
@@ -248,6 +249,7 @@ export default function App() {
               ["Nexar / Octopart", status?.nexar],
               ["Mouser", status?.mouser],
               ["Claude", status?.claude],
+              ["Firecrawl", status?.firecrawl],
             ] as const
           ).map(([n, ok]) => (
             <div key={n} className="flex items-center justify-between">
@@ -258,7 +260,7 @@ export default function App() {
               </span>
             </div>
           ))}
-          <p className="pt-1 text-slate-400">roadtoycmu · Team Offzy</p>
+          <p className="pt-1 text-slate-400">roadtoycmu · Subtier</p>
         </div>
       </aside>
 
@@ -912,6 +914,43 @@ function EvidenceScreen({ res }: { res: RunResult }) {
           </div>
         ))}
       </div>
+      <Panel title="Manufacturer documentation" sub="Firecrawl searches only the manufacturer's own domain for parts that matter; Claude extracts facts with verbatim quotes; each quote is checked against the page text" className="mb-5">
+        {!res.docs?.length ? (
+          <p className="text-sm text-slate-500">{res.modes.firecrawl === "not configured" ? "Firecrawl not configured." : res.offers.some((o) => o.mode === "live") ? "No parts needed documentation research in this run." : "Not run in demo mode: manufacturer pages are only read for live parts."}</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {res.docs.map((d, i) => (
+              <li key={i} className="py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[13px] font-medium">{d.mpn}</span>
+                  <Badge tone={d.status === "verified" ? "green" : d.status === "partly verified" ? "amber" : d.status === "failed" ? "red" : "slate"}>{d.status}</Badge>
+                  {d.domain && <span className="text-xs text-slate-500">{d.domain}</span>}
+                  {d.url && (
+                    <a href={d.url} target="_blank" rel="noreferrer" className="text-xs text-indigo-600 hover:underline">
+                      {d.title || d.url} ↗
+                    </a>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">{d.note}{d.fetchedAt ? ` · read ${time(d.fetchedAt)}` : ""}</p>
+                {(d.lifecycle || d.facts.length > 0) && (
+                  <ul className="mt-2 space-y-1">
+                    {d.lifecycle && (
+                      <li className="text-xs">
+                        <Badge tone={d.lifecycle.verified ? "green" : "red"}>{d.lifecycle.verified ? "quote found" : "quote not on page"}</Badge> <span className="font-medium">Lifecycle: {d.lifecycle.value}</span> <span className="text-slate-500">“{d.lifecycle.quote}”</span>
+                      </li>
+                    )}
+                    {d.facts.map((f, j) => (
+                      <li key={j} className="text-xs">
+                        <Badge tone={f.verified ? "green" : "red"}>{f.verified ? "quote found" : "rejected"}</Badge> {f.fact} <span className="text-slate-500">“{f.quote}”</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
       <div className="space-y-4">
         {res.lines.map((l) => {
           const os = res.offers.filter((o) => o.lineId === l.id).sort((a, b) => (m.ev.get(a.id)?.extCost ?? 1e18) - (m.ev.get(b.id)?.extCost ?? 1e18));

@@ -1,6 +1,6 @@
 # Subtier · Procurement Research Harness
 
-`roadtoycmu` · RTY Buildathon #2 · **Track: 02 Research** · Team **Offzy**
+`roadtoycmu` · RTY Buildathon #2 · **Track: 02 Research**
 
 **Live link:** https://subtier-six.vercel.app
 **Demo video:** _coming_

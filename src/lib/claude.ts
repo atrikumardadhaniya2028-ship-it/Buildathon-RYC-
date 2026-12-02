@@ -221,3 +221,37 @@ export async function claudeCritique(draft: unknown): Promise<Critique[]> {
   const f = (b.input as { findings?: Critique[] }).findings || [];
   return f.slice(0, 8).map((x) => ({ mpn: x.mpn ?? null, issue: String(x.issue), severity: x.severity }));
 }
+
+// Extract facts from ONE manufacturer page. Every fact must carry a verbatim quote;
+// the harness then checks each quote is actually present in the page.
+export type DocExtract = { lifecycle: { value: string; quote: string } | null; facts: { fact: string; quote: string }[] };
+
+export async function claudeExtractDoc(mpn: string, markdown: string): Promise<DocExtract> {
+  const client = new Anthropic();
+  const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
+  const res = await client.messages.create({
+    model,
+    max_tokens: 1200,
+    system: `You read one manufacturer web page for part ${mpn}. Report only what the page states about THIS part: lifecycle/production status (e.g. Active, NRND, Obsolete, EOL) and up to 4 procurement-relevant facts (packaging, operating temperature, qualification such as AEC-Q100, RoHS, recommended replacement). Each item must include a short verbatim quote copied exactly from the page. If the page does not state something, omit it. Never infer.`,
+    messages: [{ role: "user", content: markdown.slice(0, 18000) }],
+    tools: [
+      {
+        name: "submit_doc_facts",
+        description: "Submit facts found on the page.",
+        input_schema: {
+          type: "object",
+          properties: {
+            lifecycle: { type: ["object", "null"], properties: { value: { type: "string" }, quote: { type: "string" } } },
+            facts: { type: "array", items: { type: "object", properties: { fact: { type: "string" }, quote: { type: "string" } }, required: ["fact", "quote"] } },
+          },
+          required: ["facts"],
+        },
+      },
+    ],
+    tool_choice: { type: "tool", name: "submit_doc_facts" },
+  });
+  const b = res.content.find((c) => c.type === "tool_use");
+  if (!b || b.type !== "tool_use") return { lifecycle: null, facts: [] };
+  const i = b.input as Partial<DocExtract>;
+  return { lifecycle: i.lifecycle && i.lifecycle.value ? { value: String(i.lifecycle.value), quote: String(i.lifecycle.quote || "") } : null, facts: (i.facts || []).slice(0, 4).map((f) => ({ fact: String(f.fact), quote: String(f.quote) })) };
+}

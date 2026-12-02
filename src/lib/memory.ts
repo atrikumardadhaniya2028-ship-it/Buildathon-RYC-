@@ -7,7 +7,7 @@ import fs from "fs";
 import path from "path";
 import type { Offer, StrategyKey } from "./types";
 
-const DIR = process.env.MEMORY_DIR || "/tmp/offzy-memory";
+const DIR = process.env.MEMORY_DIR || "/tmp/subtier-memory";
 const CACHE_FILE = path.join(DIR, "offer-cache.json");
 const RUNS_FILE = path.join(DIR, "runs.json");
 
