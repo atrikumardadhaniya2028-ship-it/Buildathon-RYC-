@@ -5,7 +5,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { Offer, RunResult, Strategy } from "@/lib/types";
 
 type InLine = { mpn: string; manufacturer?: string; description?: string; qty: number; critical: boolean };
-type Screen = "bom" | "constraints" | "run" | "summary" | "plan" | "strategies" | "evidence" | "verification" | "bias" | "audit";
+type Screen = "home" | "bom" | "constraints" | "run" | "summary" | "plan" | "strategies" | "evidence" | "verification" | "bias" | "audit";
 
 const pick = (row: Record<string, unknown>, keys: string[]) => {
   for (const k of Object.keys(row)) {
@@ -134,7 +134,7 @@ type Cfg = { budget: string; deadline: string; country: string; currency: string
 
 export default function App() {
   const [status, setStatus] = useState<{ mouser: boolean; nexar: boolean; claude: boolean; firecrawl?: boolean } | null>(null);
-  const [screen, setScreen] = useState<Screen>("bom");
+  const [screen, setScreen] = useState<Screen>("home");
   const [lines, setLines] = useState<InLine[]>([]);
   const [manual, setManual] = useState({ mpn: "", qty: "", critical: false });
   const [c, setC] = useState<Cfg>({ budget: "", deadline: "21", country: "IN", currency: "INR", authorizedOnly: true, allowPartial: false, avoidObsolete: true, freight: "0", stockout: "500", usdRate: "", maxAge: "30" });
@@ -197,6 +197,7 @@ export default function App() {
   };
 
   const nav: { id: Screen; label: string; group: string; disabled?: boolean; count?: string }[] = [
+    { id: "home", label: "Overview", group: "Subtier" },
     { id: "bom", label: "Bill of materials", group: "Setup", count: lines.length ? String(lines.length) : undefined },
     { id: "constraints", label: "Constraints", group: "Setup" },
     { id: "run", label: "Run analysis", group: "Setup" },
@@ -221,7 +222,7 @@ export default function App() {
           </div>
         </div>
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-          {["Setup", "Decision", "Evidence", "Evaluation"].map((g) => (
+          {["Subtier", "Setup", "Decision", "Evidence", "Evaluation"].map((g) => (
             <div key={g}>
               <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">{g}</p>
               {nav
@@ -250,10 +251,11 @@ export default function App() {
             </button>
           ))}
         </div>
-        {isSample && !["bom", "constraints"].includes(screen) && (
+        {isSample && !["home", "bom", "constraints"].includes(screen) && (
           <div className="border-b border-amber-200 bg-amber-50 px-8 py-2 text-xs font-medium text-amber-900">Sample data · distributors, prices and stock in this analysis are illustrative and must not be used for purchasing.</div>
         )}
         <div className="mx-auto max-w-6xl px-6 py-7 lg:px-8">
+          {screen === "home" && <HomeScreen start={() => setScreen("bom")} />}
           {screen === "bom" && <BomScreen lines={lines} setLines={setLines} onFile={onFile} loadSample={loadSample} manual={manual} setManual={setManual} err={err} next={() => setScreen("constraints")} />}
           {screen === "constraints" && <ConstraintsScreen c={c} setC={setC} back={() => setScreen("bom")} next={() => setScreen("run")} />}
           {screen === "run" && <RunScreen lines={lines.length} c={c} live={live} mouser={Boolean(status?.mouser)} busy={busy} stage={stage} err={err} run={run} res={res} open={() => setScreen("summary")} />}
@@ -1217,5 +1219,71 @@ function AuditScreen({ res }: { res: RunResult }) {
         </div>
       </div>
     </>
+  );
+}
+
+function HomeScreen({ start }: { start: () => void }) {
+  const steps = [
+    ["Research", "Live offers from authorised distributors, plus the manufacturer's own datasheets for key parts."],
+    ["Analyse", "Exact part matching, MOQs, order multiples, price breaks, currency and stock coverage."],
+    ["Simulate", "Cheapest, fastest and balanced plans against your budget, deadline and sourcing rules."],
+    ["Challenge", "An independent review and a full re-check of every figure. The plan is corrected before you see it."],
+    ["Test", "Supplier-neutral ranking and edge-case tests run on every analysis."],
+    ["Recommend", "A purchase plan grouped by supplier, with links to buy and a list of what could not be verified."],
+  ];
+  return (
+    <div className="py-6">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">Procurement intelligence for hardware teams</p>
+      <h1 className="mt-3 max-w-3xl text-4xl font-semibold leading-tight tracking-tight text-[#0b1f44]">
+        Upload your BOM. Get a sourcing plan you can defend.
+      </h1>
+      <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600">
+        Subtier researches live distributor data, simulates sourcing strategies against your budget and deadline, challenges its own answer, and hands your team a verified purchase plan with every figure traced to its source.
+      </p>
+      <div className="mt-7 flex flex-wrap gap-3">
+        <button className={cls(btn, "px-5 py-2.5")} onClick={start}>
+          Start sourcing →
+        </button>
+      </div>
+
+      <div className="mt-12 grid gap-5 lg:grid-cols-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-1">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-red-600">The problem</p>
+          <ul className="mt-3 space-y-2.5 text-sm text-slate-700">
+            <li>Buyers source every BOM line by hand across distributors and spreadsheets.</li>
+            <li>MOQs, order multiples and price breaks are easy to get wrong, and wrong part suffixes slip through.</li>
+            <li>Stock and lead times change daily, so the spreadsheet is out of date by the time it is approved.</li>
+            <li>Search tools list offers for one part. Nobody tells you how to source the whole BOM, or proves the answer is right.</li>
+          </ul>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">How Subtier works</p>
+          <ol className="mt-3 grid gap-4 sm:grid-cols-2">
+            {steps.map(([t, d], i) => (
+              <li key={t} className="flex gap-3">
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#0b1f44] text-[11px] font-semibold text-white">{i + 1}</span>
+                <div>
+                  <p className="text-sm font-semibold">{t}</p>
+                  <p className="text-xs leading-relaxed text-slate-600">{d}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-5 sm:grid-cols-3">
+        {[
+          ["Traceable", "Every price, stock level and lead time links back to its source and retrieval time."],
+          ["Self-correcting", "The first draft is never final. You see what was checked, caught and changed."],
+          ["Buyer in control", "Subtier recommends and exports. It never places an order."],
+        ].map(([t, d]) => (
+          <div key={t} className="rounded-xl border border-slate-200 bg-white p-5">
+            <p className="text-sm font-semibold text-[#0b1f44]">{t}</p>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">{d}</p>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
