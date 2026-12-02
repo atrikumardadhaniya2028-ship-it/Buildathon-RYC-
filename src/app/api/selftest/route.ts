@@ -2,13 +2,15 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { nexarConfigured, nexarLookup } from "@/lib/sources/nexar";
-import { firecrawlConfigured } from "@/lib/sources/firecrawl";
+import { findManufacturerDoc, firecrawlConfigured } from "@/lib/sources/firecrawl";
+import { claudeExtractDoc } from "@/lib/claude";
 import { getCached, putCached } from "@/lib/memory";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function GET() {
+export async function GET(req: Request) {
+  const fc = new URL(req.url).searchParams.get("fc") === "1";
   const out: Record<string, unknown> = { at: new Date().toISOString() };
   const mpn = "STM32F103C8T6";
   if (nexarConfigured()) {
@@ -40,5 +42,29 @@ export async function GET() {
     }
   } else out.claude = { ok: false, error: "not configured" };
   out.firecrawl = { configured: firecrawlConfigured() };
+  if (fc && firecrawlConfigured()) {
+    try {
+      const t0 = Date.now();
+      const page = await findManufacturerDoc(mpn, "st.com");
+      if (!page) out.firecrawl = { configured: true, ok: false, error: "no page found on st.com" };
+      else {
+        const ex = process.env.ANTHROPIC_API_KEY ? await claudeExtractDoc(mpn, page.markdown) : null;
+        const norm = (t: string) => t.toLowerCase().replace(/[\s*_`#>|-]+/g, " ").trim();
+        const body = norm(page.markdown);
+        out.firecrawl = {
+          configured: true,
+          ok: true,
+          ms: Date.now() - t0,
+          url: page.url,
+          title: page.title,
+          markdownChars: page.markdown.length,
+          lifecycle: ex?.lifecycle ? { ...ex.lifecycle, quoteOnPage: body.includes(norm(ex.lifecycle.quote)) } : null,
+          facts: ex?.facts.map((f) => ({ ...f, quoteOnPage: body.includes(norm(f.quote)) })) ?? null,
+        };
+      }
+    } catch (e) {
+      out.firecrawl = { configured: true, ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
   return NextResponse.json(out);
 }
