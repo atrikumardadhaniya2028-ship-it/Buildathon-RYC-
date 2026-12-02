@@ -120,14 +120,14 @@ function PageHead({ step, title, sub, right }: { step?: string; title: string; s
 }
 
 const STAGES = [
-  ["Research", "Query distributor data for every MPN"],
-  ["Documentation", "Firecrawl reads the manufacturer's own page; quotes verified"],
-  ["Analyse", "MOQ, multiples, price breaks, currency, stock"],
-  ["Simulate", "Cheapest, fastest and balanced plans"],
-  ["Critique", "Independent Claude review of the draft"],
-  ["Validate ⟲ Revise", "Deterministic checks, up to 2 corrections"],
-  ["Bias & robustness", "Identity invariance + synthetic test cases"],
-  ["Recommend", "Claude explains; every number is verified"],
+  ["Market research", "Live offers from authorised distributors"],
+  ["Manufacturer documentation", "Datasheets and product pages for key parts"],
+  ["Analysis", "MOQ, multiples, price breaks, currency, stock"],
+  ["Strategy simulation", "Cheapest, fastest and balanced plans"],
+  ["Independent review", "Second opinion on the draft plan"],
+  ["Validation & correction", "Every figure re-checked; plan revised if needed"],
+  ["Fairness & robustness", "Supplier-neutral ranking and edge-case tests"],
+  ["Recommendation", "Explained, with every number traced to source"],
 ];
 
 type Cfg = { budget: string; deadline: string; country: string; currency: string; authorizedOnly: boolean; allowPartial: boolean; avoidObsolete: boolean; freight: string; stockout: string; usdRate: string; maxAge: string };
@@ -202,13 +202,13 @@ export default function App() {
   const nav: { id: Screen; label: string; group: string; disabled?: boolean; count?: string }[] = [
     { id: "bom", label: "Bill of materials", group: "Setup", count: lines.length ? String(lines.length) : undefined },
     { id: "constraints", label: "Constraints", group: "Setup" },
-    { id: "run", label: "Run harness", group: "Setup" },
+    { id: "run", label: "Run analysis", group: "Setup" },
     { id: "summary", label: "Executive summary", group: "Decision", disabled: !res },
     { id: "plan", label: "Sourcing plan", group: "Decision", disabled: !res },
     { id: "strategies", label: "Strategy comparison", group: "Decision", disabled: !res },
     { id: "evidence", label: "Sources & offers", group: "Evidence", disabled: !res, count: res ? String(res.metrics.offersRetrieved) : undefined },
     { id: "verification", label: "Verification", group: "Evaluation", disabled: !res, count: res ? String(res.metrics.validationFailures) : undefined },
-    { id: "bias", label: "Bias & robustness", group: "Evaluation", disabled: !res, count: res ? `${res.metrics.biasPassed + res.metrics.evalPassed}/${res.metrics.biasExecuted + res.metrics.evalExecuted}` : undefined },
+    { id: "bias", label: "Fairness & robustness", group: "Evaluation", disabled: !res, count: res ? `${res.metrics.biasPassed + res.metrics.evalPassed}/${res.metrics.biasExecuted + res.metrics.evalExecuted}` : undefined },
     { id: "audit", label: "Audit trail", group: "Evaluation", disabled: !res, count: res ? String(res.audit.length) : undefined },
   ];
   const isSample = res?.offers.some((o) => o.mode === "sample") || (res && res.metrics.sources.some((s) => s.name.startsWith("SAMPLE")));
@@ -220,7 +220,7 @@ export default function App() {
           <div className="grid h-7 w-7 place-items-center rounded-md bg-[#0b1f44] text-[13px] font-bold text-white">S</div>
           <div>
             <p className="text-sm font-semibold leading-tight">Subtier</p>
-            <p className="text-[11px] leading-tight text-slate-500">Procurement research harness</p>
+            <p className="text-[11px] leading-tight text-slate-500">Procurement intelligence</p>
           </div>
         </div>
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
@@ -254,7 +254,7 @@ export default function App() {
           ))}
         </div>
         {isSample && !["bom", "constraints"].includes(screen) && (
-          <div className="border-b border-amber-200 bg-amber-50 px-8 py-2 text-xs font-medium text-amber-900">DEMO RUN · SAMPLE / SYNTHETIC DATA. Distributors, prices and stock are fictional. Not for purchasing.</div>
+          <div className="border-b border-amber-200 bg-amber-50 px-8 py-2 text-xs font-medium text-amber-900">Sample data · distributors, prices and stock in this analysis are illustrative and must not be used for purchasing.</div>
         )}
         <div className="mx-auto max-w-6xl px-6 py-7 lg:px-8">
           {screen === "bom" && <BomScreen lines={lines} setLines={setLines} onFile={onFile} loadSample={loadSample} manual={manual} setManual={setManual} err={err} next={() => setScreen("constraints")} />}
@@ -296,7 +296,7 @@ function BomScreen(p: {
             <input type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={(e) => e.target.files?.[0] && p.onFile(e.target.files[0])} />
           </label>
           <button onClick={p.loadSample} className={cls(btn2, "mt-3 w-full")}>
-            Load sample BOM (8 parts)
+            Load example BOM
           </button>
           <div className="mt-5 border-t border-slate-100 pt-4">
             <p className="mb-2 text-xs font-medium text-slate-700">Add a part manually</p>
@@ -375,7 +375,7 @@ function ConstraintsScreen({ c, setC, back, next }: { c: Cfg; setC: (c: Cfg) => 
       <PageHead
         step="Step 2 of 3"
         title="Procurement constraints"
-        sub="The harness plans against these and reports every violation. Values you enter as assumptions are labelled as yours in every result."
+        sub="Subtier plans against these and reports any violation."
         right={
           <div className="flex gap-2">
             <button className={btn2} onClick={back}>
@@ -396,14 +396,14 @@ function ConstraintsScreen({ c, setC, back, next }: { c: Cfg; setC: (c: Cfg) => 
             <Field label="Delivery deadline (days)" hint="Compared to stock and factory lead time">
               <input className={inputCls} value={c.deadline} onChange={(e) => setC({ ...c, deadline: e.target.value })} />
             </Field>
-            <Field label="Delivery country" hint="Sent to Nexar as the country">
+            <Field label="Delivery country" hint="Used for regional pricing and stock">
               <select className={inputCls} value={c.country} onChange={(e) => setC({ ...c, country: e.target.value })}>
                 {["IN", "US", "GB", "DE", "SG", "AE"].map((x) => (
                   <option key={x}>{x}</option>
                 ))}
               </select>
             </Field>
-            <Field label="Currency" hint="Nexar returns prices converted to this">
+            <Field label="Currency" hint="All prices shown in this currency">
               <select className={inputCls} value={c.currency} onChange={(e) => setC({ ...c, currency: e.target.value })}>
                 {["INR", "USD", "EUR"].map((x) => (
                   <option key={x}>{x}</option>
@@ -419,7 +419,7 @@ function ConstraintsScreen({ c, setC, back, next }: { c: Cfg; setC: (c: Cfg) => 
             <Toggle on={c.avoidObsolete} set={(b) => setC({ ...c, avoidObsolete: b })} label="Avoid obsolete parts" hint="Obsolete offers are removed during validation" />
           </div>
         </Panel>
-        <Panel title="Your assumptions" sub="Not sourced data. Shown as assumptions in every result." className="lg:col-span-2">
+        <Panel title="Planning assumptions" sub="Your estimates, shown as assumptions in every result" className="lg:col-span-2">
           <div className="grid gap-4 sm:grid-cols-4">
             <Field label={`Stockout cost / day (${c.currency})`} hint="Per critical line; non-critical = 25%">
               <input className={inputCls} value={c.stockout} onChange={(e) => setC({ ...c, stockout: e.target.value })} />
@@ -444,7 +444,7 @@ function RunScreen(p: { lines: number; c: Cfg; live: boolean; mouser: boolean; d
   const done = p.res && !p.busy;
   return (
     <>
-      <PageHead step="Step 3 of 3" title="Run the research harness" sub="Every stage executes on the server for this BOM. Results on the following screens come from this run only." />
+      <PageHead step="Step 3 of 3" title="Run sourcing analysis" sub="Subtier researches the market, builds and challenges a sourcing plan, and records every step for review." />
       <div className="grid gap-5 lg:grid-cols-3">
         <Panel title="Run configuration">
           <dl className="space-y-2 text-sm">
@@ -466,21 +466,20 @@ function RunScreen(p: { lines: number; c: Cfg; live: boolean; mouser: boolean; d
             <p className="mb-2 text-xs font-medium text-slate-700">Data source</p>
             <div className="grid grid-cols-2 gap-2">
               <button disabled={!p.live} onClick={() => p.setDemo(false)} className={cls("rounded-lg border px-3 py-2 text-left text-xs", !p.demo ? "border-indigo-500 bg-indigo-50 text-indigo-800" : "border-slate-200 text-slate-600", !p.live && "cursor-not-allowed opacity-40")}>
-                <span className="block font-semibold">Live</span>Nexar{p.mouser ? " + Mouser" : ""}
+                <span className="block font-semibold">Live market data</span>Authorised distributors
               </button>
               <button onClick={() => p.setDemo(true)} className={cls("rounded-lg border px-3 py-2 text-left text-xs", p.demo ? "border-amber-500 bg-amber-50 text-amber-900" : "border-slate-200 text-slate-600")}>
-                <span className="block font-semibold">Demo</span>Synthetic data
+                <span className="block font-semibold">Sample data</span>For training and demos
               </button>
             </div>
-            {!p.live && <p className="mt-2 text-[11px] text-amber-700">No live distributor credentials configured, so only demo mode is available.</p>}
-            {p.live && !p.demo && <p className="mt-2 text-[11px] text-slate-500">Uses about one Nexar evaluation part per BOM line. Repeat runs within the data-age window are served from memory.</p>}
+            {!p.live && <p className="mt-2 text-[11px] text-amber-700">Live market data is unavailable right now.</p>}
           </div>
           <button className={cls(btn, "mt-4 w-full py-2.5")} disabled={p.busy || !p.lines} onClick={p.run}>
-            {p.busy ? "Running…" : `Run harness on ${p.lines} line${p.lines === 1 ? "" : "s"}`}
+            {p.busy ? "Analysing…" : `Source ${p.lines} line${p.lines === 1 ? "" : "s"}`}
           </button>
           {p.err && <p className="mt-3 rounded-md bg-red-50 p-2 text-xs text-red-700">{p.err}</p>}
         </Panel>
-        <Panel title="Pipeline" sub={done ? `Completed ${new Date(p.res!.finishedAt).toLocaleTimeString()} · ${((Date.parse(p.res!.finishedAt) - Date.parse(p.res!.startedAt)) / 1000).toFixed(1)}s on the server` : p.busy ? "Running" : "Waiting to start"} className="lg:col-span-2">
+        <Panel title="Pipeline" sub={done ? `Completed ${new Date(p.res!.finishedAt).toLocaleTimeString()} in ${((Date.parse(p.res!.finishedAt) - Date.parse(p.res!.startedAt)) / 1000).toFixed(1)}s` : p.busy ? "Running" : "Waiting to start"} className="lg:col-span-2">
           <ol className="space-y-1">
             {STAGES.map(([t, d], i) => {
               const ok = done || (p.busy && i < p.stage);
@@ -497,7 +496,6 @@ function RunScreen(p: { lines: number; c: Cfg; live: boolean; mouser: boolean; d
               );
             })}
           </ol>
-          {p.busy && <p className="mt-3 text-[11px] text-slate-400">The progress indicator is approximate. The audit trail records the real timestamp of each step.</p>}
           {done && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 px-4 py-3 text-sm">
               <span>
@@ -542,10 +540,10 @@ function SummaryScreen({ res, go }: { res: RunResult; go: (s: Screen) => void })
   const changed = res.initial.strategy !== res.recommended || res.initial.total !== s.total;
   return (
     <>
-      <PageHead step="Decision" title="Executive summary" sub={`Run ${new Date(res.startedAt).toLocaleString()} · ${res.lines.length} lines · ${res.metrics.sources.map((x) => x.name).join(", ")}`} right={<button className={btn2} onClick={() => go("plan")}>View sourcing plan →</button>} />
+      <PageHead step="Decision" title="Executive summary" sub={`${new Date(res.startedAt).toLocaleString()} · ${res.lines.length} lines · ${res.offers.some((o) => o.mode === "sample") ? "sample data" : "live market data"}`} right={<button className={btn2} onClick={() => go("plan")}>View sourcing plan →</button>} />
       <MetricsStrip res={res} />
       <div className="mt-5 grid gap-5 lg:grid-cols-3">
-        <Panel title="Recommendation" sub={res.recommendation.by === "claude" ? "Explained by Claude; every number verified against computed facts" : "Chosen by the deterministic rule"} className="lg:col-span-2">
+        <Panel title="Recommendation" sub="Every figure is traced to a retrieved offer" className="lg:col-span-2">
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <p className="text-2xl font-semibold text-[#0b1f44]">{s.label} strategy</p>
             <p className="text-2xl font-semibold tabular-nums">{fmt(s.total, cur)}</p>
@@ -791,7 +789,7 @@ function PlanScreen({ res }: { res: RunResult }) {
           </table>
         </div>
       </Panel>
-      <p className="mt-3 text-[11px] text-slate-500">Stock on hand is not reserved. Factory lead time is the seller&apos;s figure, not a delivery date. Totals exclude shipping, customs and tax. Export unlocks only after you confirm review; Subtier never places orders.</p>
+      <p className="mt-3 text-[11px] text-slate-500">Stock on hand is not reserved. Factory lead time is the seller&apos;s figure, not a delivery date. Totals exclude shipping, customs and tax. Subtier never places orders; export unlocks after you confirm review.</p>
     </>
   );
 }
@@ -880,7 +878,7 @@ function EvidenceScreen({ res }: { res: RunResult }) {
   const chosen = new Set(res.strategies.find((s) => s.key === res.recommended)!.picks.map((p) => p.offerId));
   return (
     <>
-      <PageHead step="Evidence" title="Sources & offers" sub="Every offer that survived validation in this run, with its source, retrieval time and the original fields returned." />
+      <PageHead step="Evidence" title="Sources & offers" sub="Every validated offer behind the plan, with its source and retrieval time." />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         {res.metrics.sources.map((s) => (
           <div key={s.name} className="rounded-xl border border-slate-200 bg-white p-4">
@@ -895,9 +893,9 @@ function EvidenceScreen({ res }: { res: RunResult }) {
           </div>
         ))}
       </div>
-      <Panel title="Manufacturer documentation" sub="Firecrawl searches only the manufacturer's own domain for parts that matter; Claude extracts facts with verbatim quotes; each quote is checked against the page text" className="mb-5">
+      <Panel title="Manufacturer documentation" sub="Key parts checked against the manufacturer's own datasheets and product pages. Each fact is shown with the exact text it came from." className="mb-5">
         {!res.docs?.length ? (
-          <p className="text-sm text-slate-500">{res.modes.firecrawl === "not configured" ? "Firecrawl not configured." : res.offers.some((o) => o.mode === "live") ? "No parts needed documentation research in this run." : "Not run in demo mode: manufacturer pages are only read for live parts."}</p>
+          <p className="text-sm text-slate-500">{res.offers.some((o) => o.mode === "live") ? "No parts required documentation review in this analysis." : "Manufacturer documentation is reviewed for live market data only."}</p>
         ) : (
           <ul className="divide-y divide-slate-100">
             {res.docs.map((d, i) => (
@@ -917,12 +915,12 @@ function EvidenceScreen({ res }: { res: RunResult }) {
                   <ul className="mt-2 space-y-1">
                     {d.lifecycle && (
                       <li className="text-xs">
-                        <Badge tone={d.lifecycle.verified ? "green" : "red"}>{d.lifecycle.verified ? "quote found" : "quote not on page"}</Badge> <span className="font-medium">Lifecycle: {d.lifecycle.value}</span> <span className="text-slate-500">“{d.lifecycle.quote}”</span>
+                        <Badge tone={d.lifecycle.verified ? "green" : "red"}>{d.lifecycle.verified ? "confirmed" : "unconfirmed"}</Badge> <span className="font-medium">Lifecycle: {d.lifecycle.value}</span> <span className="text-slate-500">“{d.lifecycle.quote}”</span>
                       </li>
                     )}
                     {d.facts.map((f, j) => (
                       <li key={j} className="text-xs">
-                        <Badge tone={f.verified ? "green" : "red"}>{f.verified ? "quote found" : "rejected"}</Badge> {f.fact} <span className="text-slate-500">“{f.quote}”</span>
+                        <Badge tone={f.verified ? "green" : "red"}>{f.verified ? "confirmed" : "rejected"}</Badge> {f.fact} <span className="text-slate-500">“{f.quote}”</span>
                       </li>
                     ))}
                   </ul>
@@ -987,7 +985,7 @@ function EvidenceScreen({ res }: { res: RunResult }) {
                                 <SourceCell o={o} />
                                 {o.raw != null && (
                                   <button onClick={() => setOpen(open === o.id ? null : o.id)} className="text-[11px] text-indigo-600 hover:underline">
-                                    {open === o.id ? "hide raw" : "raw fields"}
+                                    {open === o.id ? "hide source data" : "source data"}
                                   </button>
                                 )}
                               </Td>
@@ -1019,7 +1017,7 @@ function VerificationScreen({ res }: { res: RunResult }) {
   const tone = { pass: "green", fixed: "blue", flag: "amber" } as const;
   return (
     <>
-      <PageHead step="Evaluation" title="Verification" sub="Independent checks re-derive each claim from the raw retrieved data. Issues trigger a correction and a fresh validation pass (max 2 corrections)." />
+      <PageHead step="Evaluation" title="Verification" sub="Each figure in the plan is re-checked against the source data. Issues are corrected and the plan is validated again." />
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Validation passes" value={res.metrics.validationPasses} />
         <Stat label="Claims checked" value={res.metrics.claimsChecked} />
@@ -1042,7 +1040,7 @@ function VerificationScreen({ res }: { res: RunResult }) {
             <p className="text-sm text-slate-500">No revisions: the initial recommendation passed every check unchanged.</p>
           )}
         </Panel>
-        <Panel title="Independent critique · Claude" sub={res.critique.note}>
+        <Panel title="Independent review" sub={res.critique.note}>
           {res.critique.findings.length ? (
             <ul className="space-y-2">
               {res.critique.findings.map((f, i) => (
@@ -1060,7 +1058,7 @@ function VerificationScreen({ res }: { res: RunResult }) {
           )}
           {res.recommendation.verifierNotes.length > 0 && (
             <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-              <p className="mb-1 font-semibold text-slate-700">Claim verifier on Claude&apos;s final explanation</p>
+              <p className="mb-1 font-semibold text-slate-700">Recommendation fact-check</p>
               {res.recommendation.verifierNotes.map((n, i) => (
                 <p key={i}>{n}</p>
               ))}
@@ -1101,7 +1099,7 @@ function BiasScreen({ res }: { res: RunResult }) {
   const passed = res.metrics.biasPassed + res.metrics.evalPassed;
   return (
     <>
-      <PageHead step="Evaluation" title="Bias & robustness" sub="Executed during this run. Identity tests use this run's validated offers. Robustness cases use clearly labelled synthetic fixtures through the same engine and validator." />
+      <PageHead step="Evaluation" title="Fairness & robustness" sub="Run with every analysis. Supplier-neutrality tests use this analysis's offers; robustness cases use labelled test scenarios." />
       <div className="mb-5 grid grid-cols-3 gap-3">
         <Stat label="Tests executed" value={all} />
         <Stat label="Passed" value={passed} tone="good" />
@@ -1126,9 +1124,9 @@ function BiasScreen({ res }: { res: RunResult }) {
           ) : (
             <p className="text-sm text-slate-500">Not executed: no validated offers in this run.</p>
           )}
-          <p className="mt-3 text-[11px] text-slate-500">Subtier ranks offers, not people, and processes no personal data. Tie-breaks use commercial facts only, never names or list order.</p>
+          <p className="mt-3 text-[11px] text-slate-500">Rankings depend only on commercial facts: price, stock, lead time, MOQ and lifecycle. Never on supplier name, location or listing order.</p>
         </Panel>
-        <Panel title="Robustness suite" sub="SYNTHETIC test fixtures · expected vs observed">
+        <Panel title="Robustness tests" sub="Test scenarios · expected vs observed">
           <ul className="divide-y divide-slate-100">
             {res.evalSuite.map((c, i) => (
               <li key={i} className="py-2.5">
@@ -1156,7 +1154,7 @@ function AuditScreen({ res }: { res: RunResult }) {
   const cur = res.assumptions.currency;
   return (
     <>
-      <PageHead step="Evaluation" title="Agent audit trail" sub="Events recorded by the server as they executed in this run. Nothing on this screen is decorative." />
+      <PageHead step="Evaluation" title="Audit trail" sub="Every step Subtier took in this analysis, in order." />
       <MetricsStrip res={res} />
       <div className="mt-5 grid gap-5 lg:grid-cols-3">
         <Panel title="Execution timeline" className="lg:col-span-2">

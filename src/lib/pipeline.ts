@@ -44,7 +44,7 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
   if (!forceSample && mouserConfigured()) sources.push({ name: "Mouser Search API", lookup: mouserLookup });
   if (!sources.length) {
     sources.push({ name: "SAMPLE / SYNTHETIC DATA", lookup: async (m) => sampleLookup(m, a.currency, a.currency === "INR" ? 83 : 1) });
-    log("research", forceSample ? "Demo mode selected: using SAMPLE / SYNTHETIC offers, not live data." : "No live credentials configured: using SAMPLE / SYNTHETIC offers, not live data.");
+    log("research", forceSample ? "Sample data selected: offers are illustrative, not live market data." : "Live market data unavailable: using illustrative sample offers.");
   }
 
   const mpns = [...new Set(lines.map((l) => l.mpn.toUpperCase()))];
@@ -192,7 +192,7 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
         }),
       });
       critique = { ran: true, note: `Independent reviewer returned ${findings.length} finding(s)`, findings };
-      log("self-check", `Independent Claude critique of the draft: ${findings.length} finding(s) (${findings.filter((f) => f.severity === "high").length} high).`);
+      log("self-check", `Independent review of the draft plan: ${findings.length} finding(s) (${findings.filter((f) => f.severity === "high").length} high).`);
     } catch (e) {
       critique = { ran: false, note: `Critique not run: ${e instanceof Error ? e.message : String(e)}`, findings: [] };
       log("self-check", critique.note);
