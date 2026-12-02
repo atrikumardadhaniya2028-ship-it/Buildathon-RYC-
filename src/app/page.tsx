@@ -295,9 +295,6 @@ function BomScreen(p: {
             <span className="mt-1 text-xs text-slate-500">Columns: MPN, Qty · optional Manufacturer, Description, Critical</span>
             <input type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={(e) => e.target.files?.[0] && p.onFile(e.target.files[0])} />
           </label>
-          <button onClick={p.loadSample} className={cls(btn2, "mt-3 w-full")}>
-            Load example BOM
-          </button>
           <div className="mt-5 border-t border-slate-100 pt-4">
             <p className="mb-2 text-xs font-medium text-slate-700">Add a part manually</p>
             <div className="flex gap-2">
@@ -322,7 +319,7 @@ function BomScreen(p: {
         </Panel>
         <Panel title={`Parsed BOM · ${lines.length} line${lines.length === 1 ? "" : "s"}`} sub="Edit any cell. Critical lines carry the full stockout cost in the balanced strategy." className="lg:col-span-2">
           {!lines.length ? (
-            <p className="py-16 text-center text-sm text-slate-500">No lines yet. Import a file or load the sample BOM.</p>
+            <p className="py-16 text-center text-sm text-slate-500">No lines yet. Import a BOM file or add parts manually.</p>
           ) : (
             <div className="-mx-5 -mb-5 max-h-[520px] overflow-auto">
               <table className="w-full text-sm">
