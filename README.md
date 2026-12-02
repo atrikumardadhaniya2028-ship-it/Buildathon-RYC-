@@ -2,7 +2,7 @@
 
 `roadtoycmu` · RTY Buildathon #2 · **Track: 02 Research**
 
-**Live link:** _deploying, link coming_
+**Live link:** https://subtier-six.vercel.app
 **Demo video:** _coming_
 
 **One line:** upload a bill of materials and the agent researches live distributor offers, simulates three sourcing strategies, checks its own math, tests itself for bias, and recommends a purchase plan that a human approves.
