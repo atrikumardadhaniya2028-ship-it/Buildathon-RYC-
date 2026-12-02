@@ -6,5 +6,15 @@ import { claudeConfigured } from "@/lib/claude";
 export const dynamic = "force-dynamic";
 
 export function GET() {
-  return NextResponse.json({ mouser: mouserConfigured(), nexar: nexarConfigured(), claude: claudeConfigured() });
+  return NextResponse.json({
+    mouser: mouserConfigured(),
+    nexar: nexarConfigured(),
+    claude: claudeConfigured(),
+    vars: {
+      MOUSER_API_KEY: Boolean(process.env.MOUSER_API_KEY),
+      NEXAR_CLIENT_ID: Boolean(process.env.NEXAR_CLIENT_ID),
+      NEXAR_CLIENT_SECRET: Boolean(process.env.NEXAR_CLIENT_SECRET),
+      ANTHROPIC_API_KEY: Boolean(process.env.ANTHROPIC_API_KEY),
+    },
+  });
 }

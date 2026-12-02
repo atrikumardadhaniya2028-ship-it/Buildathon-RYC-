@@ -118,7 +118,26 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
     const alias = (n: string) => (anon ? `Vendor ${names.indexOf(n) + 1}` : n);
     return {
       currency: a.currency,
-      assumptions: { freightPerOrder: a.freightPerOrder, stockoutCostPerDay: a.stockoutCostPerDay },
+      assumptions: {
+        freightPerOrder: a.freightPerOrder,
+        stockoutCostPerDay: a.stockoutCostPerDay,
+        nonCriticalRiskWeightPercent: 25,
+        unknownLeadRiskDays: 90,
+        maxOfferAgeMinutes: a.maxOfferAgeMinutes,
+      },
+      comparisons: strategies.flatMap((x) =>
+        strategies
+          .filter((y) => y.key !== x.key)
+          .map((y) => ({
+            a: x.key,
+            b: y.key,
+            totalDifference: round(x.total - y.total),
+            absTotalDifference: round(Math.abs(x.total - y.total)),
+            stockoutRiskDifference: round(x.stockoutRisk - y.stockoutRisk),
+            absStockoutRiskDifference: round(Math.abs(x.stockoutRisk - y.stockoutRisk)),
+          })),
+      ),
+      totalPlusRisk: Object.fromEntries(strategies.map((x) => [x.key, round(x.total + x.stockoutRisk)])),
       bomLines: lines.length,
       criticalLines: lines.filter((l) => l.critical).map((l) => l.mpn),
       strategies: strategies.map((s) => ({
@@ -132,7 +151,7 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
         linesFullyInStock: s.linesCovered,
         linesUnresolved: s.linesUnresolved,
         worstFactoryLeadDaysOnShortLines: s.maxLeadDaysForShortLines,
-        concentration: s.concentration.map((c) => ({ distributor: alias(c.distributor), share: c.share })),
+        concentration: s.concentration.map((c) => ({ distributor: alias(c.distributor), share: c.share, percent: Math.round(c.share * 100) })),
         picks: s.picks.map((p) => {
           const o = p.offerId ? offerById.get(p.offerId) : null;
           const e = p.offerId ? evalById.get(p.offerId) : null;
@@ -180,7 +199,7 @@ export async function runPipeline(lines: BomLine[], a: Assumptions, forceSample:
         recommended = ruleChoice();
         recommendation = {
           by: "rule",
-          rationale: `Claude's answer failed verification twice, so the deterministic rule chose ${recommended}: lowest total + stockout risk among strategies with the fewest unresolved lines.`,
+          rationale: `Claude's answer failed number verification 3 times (see Self-check tab), so the deterministic rule chose ${recommended}: lowest total + stockout risk among strategies with the fewest unresolved lines.`,
           risks: [],
           unverified: unverifiedDet,
           verifierNotes: notes,

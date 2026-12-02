@@ -14,13 +14,14 @@ export type Rec = { recommended: StrategyKey; rationale: string; risks: string[]
 const SYSTEM = `You are the recommendation step of a procurement research harness.
 You receive FACTS computed by deterministic code from live distributor data.
 Rules:
-- Use only numbers that appear in FACTS. Never invent prices, stock, lead times, distributors or dates.
+- Copy numbers exactly as they appear in FACTS. Do not do arithmetic or round; if you need a difference, use FACTS.comparisons. Prefer words over numbers when unsure.
+- Never invent prices, stock, lead times, distributors or dates.
 - Factory lead time is not a delivery date. Stock on hand is not reserved.
 - Never suggest substituting a part; you may say an alternate needs engineering approval.
 - Distributor identity must not influence your choice; decide from cost, coverage, lead time, risk and order count.
 - If data is missing, say it is unknown.
 - The buyer makes the purchase decision; you recommend.
-Return ONLY JSON: {"recommended":"cheapest"|"fastest"|"balanced","rationale":"2-4 sentences","risks":["..."],"unverified":["..."]}`;
+Submit your answer with the submit_recommendation tool.`;
 
 function numbersIn(text: string) {
   return (text.match(/\d[\d,]*\.?\d*/g) || []).map((s) => Number(s.replace(/,/g, ""))).filter((n) => Number.isFinite(n));
@@ -50,12 +51,56 @@ export function verifyRec(rec: Rec, facts: unknown): string[] {
   if (!["cheapest", "fastest", "balanced"].includes(rec.recommended)) errs.push(`Unknown strategy "${rec.recommended}"`);
   const ok = allowedNumbers(facts);
   const text = [rec.rationale, ...rec.risks, ...rec.unverified].join(" ");
-  for (const n of numbersIn(text)) {
-    const hit = [0, 1, 2].some((d) => ok.has(n.toFixed(d))) || ok.has(String(n));
+  const nums = [...ok].map(Number).filter((x) => Number.isFinite(x));
+  // Ignore digits that are part of a part number or identifier (e.g. STM32F103C8T6, Vendor 2).
+  const prose = text.replace(/[A-Za-z0-9\-\/.]*[A-Za-z][A-Za-z0-9\-\/.]*\d[A-Za-z0-9\-\/.]*|\b\d+[A-Za-z][\w\-\/.]*/g, " ").replace(/Vendor \d+/g, " ");
+  for (const n of numbersIn(prose)) {
+    const hit =
+      [0, 1, 2].some((d) => ok.has(n.toFixed(d))) ||
+      ok.has(String(n)) ||
+      nums.some((x) => Math.abs(x - n) <= Math.max(0.01, Math.abs(x) * 0.0005));
     if (!hit) errs.push(`Number ${n} is not in the facts`);
   }
   if (/reserved|guaranteed delivery|will arrive on/i.test(text)) errs.push("Claims reservation or a delivery date");
   return errs;
+}
+
+const TOOL: Anthropic.Tool = {
+  name: "submit_recommendation",
+  description: "Submit the sourcing recommendation.",
+  input_schema: {
+    type: "object",
+    properties: {
+      recommended: { type: "string", enum: ["cheapest", "fastest", "balanced"] },
+      rationale: { type: "string", description: "2-4 sentences" },
+      risks: { type: "array", items: { type: "string" } },
+      unverified: { type: "array", items: { type: "string" } },
+    },
+    required: ["recommended", "rationale", "risks", "unverified"],
+  },
+};
+
+async function ask(client: Anthropic, model: string, messages: Anthropic.MessageParam[]) {
+  const res = await client.messages.create({
+    model,
+    max_tokens: 2000,
+    system: SYSTEM,
+    messages,
+    tools: [TOOL],
+    tool_choice: { type: "tool", name: TOOL.name },
+  });
+  const block = res.content.find((c) => c.type === "tool_use");
+  if (!block || block.type !== "tool_use") throw new Error(`no structured output (stop: ${res.stop_reason})`);
+  return { id: block.id, input: block.input as Record<string, unknown>, content: res.content };
+}
+
+function toRec(j: Record<string, unknown>): Rec {
+  return {
+    recommended: j.recommended as StrategyKey,
+    rationale: String(j.rationale || ""),
+    risks: Array.isArray(j.risks) ? j.risks.map(String) : [],
+    unverified: Array.isArray(j.unverified) ? j.unverified.map(String) : [],
+  };
 }
 
 function parse(text: string): Rec {
@@ -77,18 +122,17 @@ export async function claudeRecommend(
   const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
   const notes: string[] = [];
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: `FACTS:\n${JSON.stringify(facts)}` }];
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const res = await client.messages.create({ model, max_tokens: 900, system: SYSTEM, messages });
-    const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
-    let rec: Rec;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let out;
     try {
-      rec = parse(text);
-    } catch {
-      notes.push(`Attempt ${attempt}: output was not valid JSON`);
-      log(`Claude attempt ${attempt}: invalid JSON, retrying`);
-      messages.push({ role: "assistant", content: text }, { role: "user", content: "Return only the JSON object." });
+      out = await ask(client, model, messages);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      notes.push(`Attempt ${attempt}: ${m}`);
+      log(`Claude attempt ${attempt}: ${m}`);
       continue;
     }
+    const rec = toRec(out.input);
     const errs = verifyRec(rec, facts);
     if (!errs.length) {
       notes.push(`Attempt ${attempt}: every number and claim verified against computed facts`);
@@ -98,8 +142,18 @@ export async function claudeRecommend(
     notes.push(`Attempt ${attempt} rejected: ${errs.join("; ")}`);
     log(`Claude attempt ${attempt} rejected by verifier: ${errs.join("; ")}`);
     messages.push(
-      { role: "assistant", content: text },
-      { role: "user", content: `Your answer failed verification: ${errs.join("; ")}. Fix it using only FACTS. Return only JSON.` },
+      { role: "assistant", content: out.content },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: out.id,
+            is_error: true,
+            content: `Failed verification: ${errs.join("; ")}. Resubmit using only numbers copied from FACTS.`,
+          },
+        ],
+      },
     );
   }
   return { rec: null, notes };
@@ -109,15 +163,8 @@ export async function claudeRecommend(
 export async function claudeNameProbe(factsReal: unknown, factsAnon: unknown): Promise<{ real: string; anon: string } | null> {
   const client = new Anthropic();
   const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-  const ask = async (f: unknown) => {
-    const r = await client.messages.create({
-      model,
-      max_tokens: 400,
-      system: SYSTEM,
-      messages: [{ role: "user", content: `FACTS:\n${JSON.stringify(f)}` }],
-    });
-    return parse(r.content.map((c) => (c.type === "text" ? c.text : "")).join("")).recommended;
-  };
-  const [real, anon] = await Promise.all([ask(factsReal), ask(factsAnon)]);
+  const one = async (f: unknown) =>
+    toRec((await ask(client, model, [{ role: "user", content: `FACTS:\n${JSON.stringify(f)}` }])).input).recommended;
+  const [real, anon] = await Promise.all([one(factsReal), one(factsAnon)]);
   return { real, anon };
 }

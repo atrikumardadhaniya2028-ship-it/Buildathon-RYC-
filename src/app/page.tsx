@@ -29,10 +29,7 @@ function parseRows(rows: Record<string, string>[]): InLine[] {
 const money = (n: number | null | undefined, cur: string) =>
   n === null || n === undefined ? "unknown" : `${cur} ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const val = (n: number | null | undefined, suffix = "") => (n === null || n === undefined ? <span className="text-amber-700">unknown</span> : `${n.toLocaleString()}${suffix}`);
-const ago = (iso: string) => {
-  const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
-  return s < 60 ? `${s}s ago` : `${Math.round(s / 60)} min ago`;
-};
+const ago = (iso: string) => `at ${new Date(iso).toLocaleTimeString()}`;
 
 function Card({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
   return (
@@ -264,6 +261,7 @@ export default function Home() {
             <input type="checkbox" checked={forceSample || !anyLive} disabled={!anyLive} onChange={(e) => setForceSample(e.target.checked)} className="mt-0.5" />
             <span>
               Test mode: labelled <b>SAMPLE DATA</b> with fictional distributors.
+              {anyLive && !forceSample && <span className="block font-medium text-emerald-700">Live mode: real distributor data will be fetched.</span>}
               {!anyLive && <span className="block text-amber-700">No distributor key configured yet, so test mode is the only option.</span>}
             </span>
           </label>
